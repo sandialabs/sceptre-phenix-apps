@@ -256,6 +256,52 @@ def merge_infrastructure_with_default(infra, mappings):
     return merged
 
 
+def var_phases(var, var_type):
+    """Phase count of a vector variable (`phases: N`), or None for a scalar."""
+    if not isinstance(var_type, dict) or "phases" not in var_type:
+        return None
+
+    phases = var_type["phases"]
+
+    # ot-sim only expands vector subscriptions, so a vector can't be written to
+    if (
+        var_type.get("type") != "analog-read"
+        or isinstance(phases, bool)
+        or not isinstance(phases, int)
+        or phases < 1
+    ):
+        raise ValueError(
+            f"infrastructure variable '{var}' sets phases {phases!r}: phases must "
+            "be a positive integer on an analog-read variable"
+        )
+
+    return phases
+
+
+def var_tags(var, var_type):
+    """Tag names ot-sim gives a variable: `{var}_0` to `{var}_{N-1}` for a
+    vector of N phases, otherwise just `var`."""
+    phases = var_phases(var, var_type)
+    if phases is None:
+        return [var]
+
+    return [f"{var}_{index}" for index in range(phases)]
+
+
+def check_unique_tags(device):
+    """Reject a device mapping where two variables give the same tag name, such
+    as a scalar `voltage_0` next to a vector `voltage`."""
+    seen = {}
+    for var, var_type in device.items():
+        for tag in var_tags(var, var_type):
+            if tag in seen:
+                raise ValueError(
+                    f"infrastructure variables '{seen[tag]}' and '{var}' both "
+                    f"give the tag '{tag}'"
+                )
+            seen[tag] = var
+
+
 class Infrastructure:
     def __init__(self, mappings):
         self.mappings = mappings
@@ -277,15 +323,15 @@ class Infrastructure:
             assert typ in mapping
 
             device = mapping[typ]
+            check_unique_tags(device)
             tag_name = topic.split("/")[1]
 
             for var, var_type in device.items():
                 # We don't care about scaling in the I/O module, so if the variable
                 # type is a dictionary convert it to a string (using its `type` entry)
                 # so the rest of the code can assume it's just a string.
-                phases = None
+                phases = var_phases(var, var_type)
                 if isinstance(var_type, dict):
-                    phases = var_type.get("phases")
                     var_type = var_type["type"]
 
                 sub = ET.Element("subscription")
