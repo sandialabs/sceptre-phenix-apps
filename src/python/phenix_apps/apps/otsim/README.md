@@ -54,6 +54,12 @@ spec:
                               # the last value it published before it left
           reentrant: true     # let a restarted I/O module join the federation
                               # again under the same name
+          step-time: 1           # I/O module HELICS period in seconds. Left out of the
+                                 # config when not set, so ot-sim uses its default (1).
+          full-status-steps: 60  # I/O module steps between resends of every value. Left
+                                 # out when not set, so ot-sim uses its default (60).
+                                 # Both need an ot-sim build whose I/O module supports
+                                 # them. Older builds ignore them.
         message-bus:
           pull-endpoint: tcp://127.0.0.1:1234 # this is the default
           pub-endpoint: tcp://127.0.0.1:5678  # this is the default
@@ -157,6 +163,8 @@ spec:
               log-level: SUMMARY   # log level to pass to I/O module's init string; this is the default
             reconnectable: false # defaults to helics.reconnectable in app metadata if not set here
             reentrant: false     # defaults to helics.reentrant in app metadata if not set here
+            step-time: 5           # overrides helics.step-time in app metadata for this host
+            full-status-steps: 12  # overrides helics.full-status-steps in app metadata for this host
 
           # The `modbus` and `dnp3` sections can take two forms. The first
           # is an array of device name/type configs, in which case the app

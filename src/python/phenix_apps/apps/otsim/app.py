@@ -1,4 +1,6 @@
+import math
 from pathlib import Path
+from typing import Final
 
 import lxml.etree as ET
 
@@ -10,6 +12,13 @@ from phenix_apps.apps.otsim.logic import Logic
 from phenix_apps.apps.otsim.nodered import NodeRed
 from phenix_apps.common import utils
 from phenix_apps.common.logger import logger
+
+# I/O module settings passed through from `helics` metadata when set, with the
+# value types each accepts and how to describe them in an error.
+HELICS_IO_SETTINGS: Final = {
+    "step-time": ((int, float), "number of seconds"),
+    "full-status-steps": ((int,), "integer"),
+}
 
 
 class OTSim(AppBase):
@@ -101,6 +110,32 @@ class OTSim(AppBase):
 
         return False
 
+    @staticmethod
+    def __process_helics_io_metadata(source, helics):
+        # Unset settings are left out so the ot-sim I/O module applies its own
+        # defaults.
+        settings = {}
+
+        for key, (types, kind) in HELICS_IO_SETTINGS.items():
+            value = helics.get(key)
+
+            if value is None:
+                continue
+
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, types)
+                or not 0 < value < math.inf
+            ):
+                raise ValueError(
+                    f"ot-sim {source} has an invalid helics.{key} "
+                    f"{value!r}: it must be a finite positive {kind}"
+                )
+
+            settings[key] = str(value)
+
+        return settings
+
     def __init_defaults(self):
         self.default_infrastructure: str = self.metadata.get(
             "infrastructure", "power-distribution"
@@ -147,6 +182,11 @@ class OTSim(AppBase):
     def pre_start(self):
         logger.info(f"Starting user application: {self.name}")
 
+        # A host's `helics` block overrides these per setting.
+        app_io_settings = self.__process_helics_io_metadata(
+            "app metadata", self.metadata.get("helics") or {}
+        )
+
         ot_devices = {}
         mappings = self.metadata.get("infrastructures", {})
 
@@ -160,6 +200,10 @@ class OTSim(AppBase):
         for server in servers:
             md = server.metadata
             infra = md.get("infrastructure", self.default_infrastructure)
+
+            host_io_settings = self.__process_helics_io_metadata(
+                f"host '{server.hostname}'", md.get("helics") or {}
+            )
 
             config = Config(self.metadata)
             injects = config.init_xml_root(server.metadata)
@@ -224,6 +268,9 @@ class OTSim(AppBase):
                 for option in ("reconnectable", "reentrant"):
                     if self.__helics_option(md, option):
                         ET.SubElement(io, option).text = "true"
+
+                for key, value in (app_io_settings | host_io_settings).items():
+                    ET.SubElement(io, key).text = value
 
                 if "helics" in md:
                     if "broker" in md["helics"]:
