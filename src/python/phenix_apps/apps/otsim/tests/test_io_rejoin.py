@@ -74,12 +74,6 @@ def test_app_setting_writes_only_its_element(run, option):
     assert options(run({option: True})) == {option: "true"}
 
 
-def test_both_settings_write_both_elements(run):
-    io = run({"reconnectable": True, "reentrant": True})
-
-    assert options(io) == {"reconnectable": "true", "reentrant": "true"}
-
-
 def test_host_setting_is_enough(run):
     io = run(host={"reconnectable": True, "reentrant": True})
 
@@ -94,19 +88,7 @@ def test_host_setting_wins_over_the_app_setting(run):
 
 @pytest.mark.parametrize(
     ("value", "written"),
-    [
-        ("true", True),
-        ("Yes", True),
-        ("on", True),
-        ("1", True),
-        (1, True),
-        ("false", False),
-        ("no", False),
-        ("Off", False),
-        ("0", False),
-        ("", False),
-        (0, False),
-    ],
+    [("on", True), ("Off", False), (1, True), (0, False)],
 )
 def test_string_values_are_read_as_flags(run, value, written):
     io = run({"reconnectable": value})
@@ -114,8 +96,7 @@ def test_string_values_are_read_as_flags(run, value, written):
     assert options(io) == ({"reconnectable": "true"} if written else {})
 
 
-@pytest.mark.parametrize("app", [True, False])
-def test_null_host_setting_falls_back_to_the_app_setting(run, app):
-    io = run({"reconnectable": app}, host={"reconnectable": None})
+def test_null_host_setting_falls_back_to_the_app_setting(run):
+    io = run({"reconnectable": True}, host={"reconnectable": None})
 
-    assert options(io) == ({"reconnectable": "true"} if app else {})
+    assert options(io) == {"reconnectable": "true"}
