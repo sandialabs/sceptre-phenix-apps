@@ -6,6 +6,7 @@ import pytest
 from box import Box
 
 from phenix_apps.apps.scorch.app import parse_metadata, validate_metadata
+from phenix_apps.apps.scorch.tcpdump import guest
 from phenix_apps.apps.scorch.tcpdump.tcpdump import TCPDump, TCPDumpMetadata
 from phenix_apps.common.logger import logger
 from phenix_apps.testing.readme import readme_components
@@ -371,3 +372,22 @@ def test_start_logs_the_deprecation(monkeypatch, tmp_path, caplog_loguru):
         "WARNING: the tcpdump component is deprecated; use the pcap component "
         "with method: tcpdump" in caplog_loguru()
     )
+
+
+def test_interface_at_counts_links_as_phenix_startup_does(monkeypatch):
+    out = (
+        "1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN\\    link/loopback\n"
+        "2: ens3: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel\\    link/ether\n"
+        "3: eth1@if7: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue\\    link/ether\n"
+    )
+    monkeypatch.setattr(
+        guest.utils, "mm_exec_wait", lambda mm, host, cmd: {"stdout": out}
+    )
+    comp = Box(mm=None)
+
+    assert guest.interface_at(comp, "aa", 0) == "ens3"
+    assert guest.interface_at(comp, "aa", 1) == "eth1"
+    with pytest.raises(
+        RuntimeError, match="interface 2 does not exist in VM aa; it has 2: ens3, eth1"
+    ):
+        guest.interface_at(comp, "aa", 2)
