@@ -521,14 +521,19 @@ def _mm_recv_stream(
     responses = safe_join(
         phenix_settings.MM_FILEPATH, mm._namespace, "miniccc_responses"
     )
-    # Clearing commands can reset IDs without deleting earlier response files.
-    existing_ids = {path.parent.name for path in responses.glob(f"*/{uuid}")}
+    # Clearing commands can reset IDs without deleting earlier response files, so
+    # note the IDs that already hold the requested file.
+    stale_ids = {
+        path.parent.name
+        for path in responses.glob(f"*/{uuid}")
+        if safe_join(path, src.removeprefix("/")).exists()
+    }
     quoted_src = '"' + src.replace('"', '\\"') + '"'
     with mm_cc_filter(mm, f"uuid={uuid}"):
         cmd_id = mm_command_id_for_host(mm.cc_recv(quoted_src), host)
 
-    if cmd_id in existing_ids:
-        raise ValueError(f"receive command {cmd_id} for VM {vm} has stale responses")
+    if cmd_id in stale_ids:
+        raise ValueError(f"receive command {cmd_id} for VM {vm} has a stale '{src}'")
     mm_wait_for_cmd(mm, cmd_id, client=uuid, client_grace=grace, host=host)
     received = safe_join(responses, cmd_id, uuid, src.removeprefix("/"))
     # Miniccc writes incomplete files with a .partial suffix.
