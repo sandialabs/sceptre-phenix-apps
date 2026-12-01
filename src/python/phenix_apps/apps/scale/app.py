@@ -18,6 +18,16 @@ from phenix_apps.apps.scale.registry import PLUGIN_REGISTRY, get_plugin
 from phenix_apps.common import settings, utils
 from phenix_apps.common.logger import logger
 
+# The VM's NIC: the default route's, else the only link backed by a device.
+FIND_NIC = r"""nic=$(ip -o route show default | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')
+if [ -z "$nic" ]; then
+    nic=$(ls -d /sys/class/net/*/device 2>/dev/null | cut -d/ -f5)
+    if [ "$(echo $nic | wc -w)" -ne 1 ]; then
+        echo "scale: can't tell which NIC to add to the bridge:" ${nic:-none found} >&2
+        exit 1
+    fi
+fi"""
+
 
 class Scale(AppBase):
     def __init__(self, name: str, stage: str, dryrun: bool = False) -> None:
@@ -161,8 +171,9 @@ class Scale(AppBase):
 {additional_cmds or ""}
 while [ ! -S /tmp/minimega/minimega ]; do sleep 1; done
 while [ ! -f {mm_file} ]; do sleep 1; done
+{FIND_NIC}
 ovs-vsctl add-br {self.exp_name}
-ovs-vsctl add-port {self.exp_name} ens1
+ovs-vsctl add-port {self.exp_name} "$nic"
 mm read {mm_file}
 echo 'DONE!'
 """

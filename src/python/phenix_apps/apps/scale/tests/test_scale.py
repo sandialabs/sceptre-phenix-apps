@@ -3,13 +3,15 @@ Unit tests for the Scale logic and plugin compliance.
 """
 
 import logging
+import os
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 from box import Box
 
-from phenix_apps.apps.scale.app import Scale
+from phenix_apps.apps.scale.app import FIND_NIC, Scale
 from phenix_apps.apps.scale.interface import ScalePlugin
 from phenix_apps.apps.scale.registry import PLUGIN_REGISTRY
 from phenix_apps.common import utils as real_utils
@@ -172,12 +174,13 @@ def test_startup_script_generation(mocker, mock_app):
     startup_file = Path(app.app_dir) / "node-1-startup.sh"
     assert startup_file.is_file()
 
-    expected_content = """echo 'STARTING...'
+    expected_content = f"""echo 'STARTING...'
 echo 'custom command'
 while [ ! -S /tmp/minimega/minimega ]; do sleep 1; done
 while [ ! -f /tmp/miniccc/files/test_exp/node-1.mm ]; do sleep 1; done
+{FIND_NIC}
 ovs-vsctl add-br test_exp
-ovs-vsctl add-port test_exp ens1
+ovs-vsctl add-port test_exp "$nic"
 mm read /tmp/miniccc/files/test_exp/node-1.mm
 echo 'DONE!'
 """
@@ -188,12 +191,13 @@ echo 'DONE!'
 
     app._configure_node_common(mock_plugin, 1, "node-2", {})
 
-    expected_content_empty = """echo 'STARTING...'
+    expected_content_empty = f"""echo 'STARTING...'
 
 while [ ! -S /tmp/minimega/minimega ]; do sleep 1; done
 while [ ! -f /tmp/miniccc/files/test_exp/node-2.mm ]; do sleep 1; done
+{FIND_NIC}
 ovs-vsctl add-br test_exp
-ovs-vsctl add-port test_exp ens1
+ovs-vsctl add-port test_exp "$nic"
 mm read /tmp/miniccc/files/test_exp/node-2.mm
 echo 'DONE!'
 """
@@ -206,19 +210,71 @@ echo 'DONE!'
 
     app._configure_node_common(mock_plugin, 1, "node-3", {})
 
-    expected_content_multiline = """echo 'STARTING...'
+    expected_content_multiline = f"""echo 'STARTING...'
 cmd1
 cmd2
 while [ ! -S /tmp/minimega/minimega ]; do sleep 1; done
 while [ ! -f /tmp/miniccc/files/test_exp/node-3.mm ]; do sleep 1; done
+{FIND_NIC}
 ovs-vsctl add-br test_exp
-ovs-vsctl add-port test_exp ens1
+ovs-vsctl add-port test_exp "$nic"
 mm read /tmp/miniccc/files/test_exp/node-3.mm
 echo 'DONE!'
 """
     assert (
         Path(app.app_dir) / "node-3-startup.sh"
     ).read_text() == expected_content_multiline
+
+
+@pytest.mark.parametrize(
+    ("route", "devices", "nic"),
+    [
+        ("default via 10.0.0.1 dev eth0 proto static", "eth0", "eth0"),
+        ("", "eth0", "eth0"),
+        ("", "ens1", "ens1"),
+        ("", "ens1 ens2", None),
+        ("", "", None),
+    ],
+)
+def test_startup_script_finds_nic(mock_app, tmp_path, route, devices, nic):
+    """The startup script adds the VM's NIC to the bridge, whatever its name."""
+    mock_app.add_inject = MagicMock()
+    plugin = MagicMock()
+    plugin.get_additional_startup_commands.return_value = ""
+    mock_app._configure_node_common(plugin, 1, "node-1", {})
+    script = (Path(mock_app.app_dir) / "node-1-startup.sh").read_text()
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    paths = " ".join(f"/sys/class/net/{d}/device" for d in devices.split())
+    stubs = {
+        "ip": f"echo '{route}'",
+        "ls": f"printf '%s\\n' {paths}",
+        "ovs-vsctl": f'echo "$@" >> {tmp_path}/ovs',
+        "mm": "true",
+    }
+    for name, body in stubs.items():
+        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
+        (bin_dir / name).chmod(0o755)
+
+    # Skip the waits for minimega.
+    script = "\n".join(
+        line for line in script.splitlines() if not line.startswith("while ")
+    )
+    result = subprocess.run(
+        ["bash", "-c", script],
+        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+    )
+
+    if nic is None:
+        assert result.returncode != 0
+        assert "can't tell which NIC" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+        added = (tmp_path / "ovs").read_text().splitlines()
+        assert added == ["add-br test_exp", f"add-port test_exp {nic}"]
 
 
 def test_apply_node_defaults(mocker, mock_app):
