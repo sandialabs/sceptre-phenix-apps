@@ -86,6 +86,27 @@ def start_capture(
     mm.cc_background(f"bash {launcher}")
 
 
+def interface_at(component: ComponentBase, hostname: str, index: int) -> str:
+    """The guest's name for the node's interface `index`.
+
+    Counts non-loopback links in the order `ip link` lists them, as phenix's
+    startup app does when it configures the interfaces (linux_interfaces.tmpl).
+    """
+
+    res = utils.mm_exec_wait(component.mm, hostname, "ip -oneline -4 link show")
+    names = [
+        line.split(":")[1].strip().split("@")[0]
+        for line in res["stdout"].splitlines()
+        if line.count(":") >= 2 and "LOOPBACK" not in line.upper()
+    ]
+    if index >= len(names):
+        raise RuntimeError(
+            f"interface {index} does not exist in VM {hostname}; "
+            f"it has {len(names)}: {', '.join(names)}"
+        )
+    return names[index]
+
+
 def stop_capture(component: ComponentBase, hostname: str, iface: str, dst: str) -> None:
     """Stop the tcpdump started by start_capture, copy its capture to `dst` and
     delete the capture, PID file and stderr file from the VM."""
