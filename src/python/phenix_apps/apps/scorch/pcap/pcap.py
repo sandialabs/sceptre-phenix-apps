@@ -1,5 +1,6 @@
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
@@ -52,8 +53,8 @@ class VM(MetadataBlock):
     hostname: Hostname
     # minimega captures outside the VM; tcpdump runs inside it through miniccc
     method: Literal["minimega", "tcpdump"] = "minimega"
-    # an index into the node's interfaces, or an interface name; with tcpdump,
-    # the name the guest OS uses
+    # an index into the node's interfaces, or an interface name in the topology;
+    # with tcpdump also any other name the guest uses (any, lo)
     interface: Interface | NonNegativeInt = 0
     # override the component-wide filter and snaplen for this VM
     filter: Bpf | None = None
@@ -63,23 +64,21 @@ class VM(MetadataBlock):
 
     @model_validator(mode="after")
     def _check_method(self) -> Self:
-        if self.method == "tcpdump":
-            if not isinstance(self.interface, str):
-                raise ValueError(
-                    "interface: method tcpdump needs the interface name the guest "
-                    "uses (eth1), not an index"
-                )
-        elif self.options is not None:
+        if self.method != "tcpdump" and self.options is not None:
             raise ValueError("options: only used with method: tcpdump")
         return self
 
-    def capture_file(self) -> str | None:
-        """The capture's file name for a tcpdump capture, which is named by
-        the guest's interface; None for minimega, named by interface index."""
 
-        if self.method == "tcpdump":
-            return f"{self.hostname}-{self.interface}.pcap"
-        return None
+@dataclass(frozen=True)
+class Capture:
+    """A VM's capture, resolved against the topology."""
+
+    vm: VM
+    # file name on the head node: <hostname>-<index>.pcap, or
+    # <hostname>-<name>.pcap for a guest interface not in the topology
+    file: str
+    # the topology index; None for a guest interface not in the topology
+    index: int | None
 
 
 class PCAPMetadata(BaseModel):
@@ -144,55 +143,93 @@ class PCAP(ComponentBase):
                     f"'{command}' is unavailable on this host, which is required for PCAP processing"
                 )
 
+    def _captures(self) -> list[Capture]:
+        """Resolve each VM's interface; refuse two captures that would write
+        the same file (interface 0 and its name, or both methods on one
+        interface)."""
+
+        captures = []
+        for vm in self.config.vms:
+            if vm.method == "tcpdump" and not self._in_topology(vm):
+                captures.append(Capture(vm, f"{vm.hostname}-{vm.interface}.pcap", None))
+                continue
+            hostname, index = self.get_host_and_iface(Box(vm.model_dump()))
+            captures.append(Capture(vm, f"{hostname}-{index}.pcap", index))
+
+        files = [c.file for c in captures]
+        if dupes := sorted({f for f in files if files.count(f) > 1}):
+            raise ValueError(
+                f"vms: more than one capture writes {', '.join(dupes)}; "
+                "capture each interface once"
+            )
+        return captures
+
+    def _in_topology(self, vm: VM) -> bool:
+        """An index, or a name in the node's interfaces."""
+
+        if isinstance(vm.interface, int):
+            return True
+        node = self.extract_node(vm.hostname)
+        if not isinstance(node, Box):
+            raise ValueError(f'failed to find node "{vm.hostname}"')
+        return any(i.name == vm.interface for i in node.network.interfaces or [])
+
+    def _guest_iface(self, capture: Capture) -> str:
+        if capture.index is None:
+            return str(capture.vm.interface)
+        return guest.interface_at(self, capture.vm.hostname, capture.index)
+
     def start(self):
         logger.info(f"Starting user component: {self.name}")
 
         self._check_run_order()
 
-        vms = [vm for vm in self.config.vms if vm.method == "minimega"]
+        captures = self._captures()
+        vms = [c for c in captures if c.vm.method == "minimega"]
         # Delete only our own leftover captures. "clear capture pcap" stops
         # every capture in the namespace, including other components' (mm's
         # bridge capture), so it is never used here.
-        for vm in vms:
-            hostname, interface = self.get_host_and_iface(Box(vm.model_dump()))
+        for c in vms:
             try:
-                self.mm.capture_pcap_delete_vm(hostname, interface)
+                self.mm.capture_pcap_delete_vm(c.vm.hostname, c.index)
             except Exception as ex:
                 # nothing to delete is the normal case
-                logger.debug(f"no leftover capture on '{hostname}' {interface}: {ex}")
+                logger.debug(
+                    f"no leftover capture on '{c.vm.hostname}' {c.index}: {ex}"
+                )
 
         logger.info(f"starting capture for {len(vms)} VMs")
         try:
-            for i, vm in enumerate(vms):
-                hostname, interface = self.get_host_and_iface(Box(vm.model_dump()))
-                filepath = Path(self.base_dir, f"{hostname}-{interface}.pcap")
+            for i, c in enumerate(vms):
+                filepath = Path(self.base_dir, c.file)
 
                 self._set_capture_options(
-                    vm.filter or self.config.filter,
-                    self.config.snaplen if vm.snaplen is None else vm.snaplen,
+                    c.vm.filter or self.config.filter,
+                    self.config.snaplen if c.vm.snaplen is None else c.vm.snaplen,
                 )
                 logger.info(
-                    f"starting capture on '{hostname}' interface '{interface}' to '{filepath}' ({i + 1} of {len(vms)})"
+                    f"starting capture on '{c.vm.hostname}' interface '{c.index}' to '{filepath}' ({i + 1} of {len(vms)})"
                 )
-                self.mm.capture_pcap_vm(hostname, interface, str(filepath))
+                self.mm.capture_pcap_vm(c.vm.hostname, c.index, str(filepath))
         finally:
             # unset, so they do not apply to later captures in the namespace
             self._set_capture_options(None, None)
 
-        guest_vms = [vm for vm in self.config.vms if vm.method == "tcpdump"]
-        for vm in guest_vms:
-            snaplen = self.config.snaplen if vm.snaplen is None else vm.snaplen
-            options = vm.options or ""
+        guest_captures = [c for c in captures if c.vm.method == "tcpdump"]
+        for c in guest_captures:
+            snaplen = self.config.snaplen if c.vm.snaplen is None else c.vm.snaplen
+            options = c.vm.options or ""
+            # last, so it wins over a -s in options
             if snaplen:
-                options = f"-s {snaplen} {options}".strip()
+                options = f"{options} -s {snaplen}".strip()
             guest.start_capture(
                 self,
-                vm.hostname,
-                str(vm.interface),
+                c.vm.hostname,
+                self._guest_iface(c),
                 options,
-                vm.filter or self.config.filter or "",
+                c.vm.filter or self.config.filter or "",
             )
-        if guest_vms:
+        if guest_captures:
             self.mm.clear_cc_filter()
 
         logger.info(f"Started user component: {self.name}")
@@ -237,27 +274,24 @@ class PCAP(ComponentBase):
         pcap_paths = []
         host_of: dict[str, str] = {}
 
-        vms = self.config.vms
-        logger.info(f"stopping captures for {len(vms)} VMs")
-        for i, vm in enumerate(vms):
-            if (name := vm.capture_file()) is not None:
-                pcap_path = Path(self.base_dir, name)
-                guest.stop_capture(self, vm.hostname, str(vm.interface), str(pcap_path))
-                pcap_paths.append(pcap_path)
-                host_of[pcap_path.name] = vm.hostname
+        captures = self._captures()
+        logger.info(f"stopping captures for {len(captures)} VMs")
+        for i, c in enumerate(captures):
+            pcap_path = Path(self.base_dir, c.file)
+            pcap_paths.append(pcap_path)
+            host_of[pcap_path.name] = c.vm.hostname
+
+            if c.vm.method == "tcpdump":
+                guest.stop_capture(
+                    self, c.vm.hostname, self._guest_iface(c), str(pcap_path)
+                )
                 continue
 
-            hostname, interface = self.get_host_and_iface(Box(vm.model_dump()))
-
             logger.info(
-                f"stopping PCAP capture on interface {interface} for VM {hostname} ({i + 1} of {len(vms)})"
+                f"stopping PCAP capture on interface {c.index} for VM {c.vm.hostname} ({i + 1} of {len(captures)})"
             )
             # only this interface: other captures on the VM are not ours
-            self.mm.capture_pcap_delete_vm(hostname, interface)
-
-            pcap_path = Path(self.base_dir, f"{hostname}-{interface}.pcap")
-            pcap_paths.append(pcap_path)
-            host_of[pcap_path.name] = hostname
+            self.mm.capture_pcap_delete_vm(c.vm.hostname, c.index)
 
         return pcap_paths, host_of
 
