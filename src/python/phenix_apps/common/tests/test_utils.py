@@ -110,11 +110,23 @@ def test_mm_recv_stream_rejects_stale_responses(stream_receive, tmp_path):
     dst = tmp_path / "result"
     dst.write_bytes(b"existing")
 
-    with pytest.raises(ValueError, match="stale responses"):
+    with pytest.raises(ValueError, match="stale '/file'"):
         utils.mm_recv(mm, "vm", "/file", dst, method="stream")
 
     wait.assert_not_called()
     assert dst.read_bytes() == b"existing"
+
+
+def test_mm_recv_stream_ignores_other_stale_responses(stream_receive, tmp_path):
+    mm, response, wait = stream_receive
+    # An earlier exec that reused the command ID left its own output behind.
+    write_received(response / "stdout", b"exec output")
+    wait.side_effect = lambda *_a, **_kw: write_received(response / "file", b"new")
+    dst = tmp_path / "result"
+
+    utils.mm_recv(mm, "vm", "/file", dst, method="stream")
+
+    assert dst.read_bytes() == b"new"
 
 
 @pytest.mark.parametrize(
