@@ -41,7 +41,7 @@ class MgmtTap(AppBase):
         self.bridge = self._get_bridge()
         # Must limit the tap_name to 14 characters. minimega won't create the host taps otherwise
         self.exp_name = self.exp_name[:9]
-        self.vlan_name = self.exp_name[:4]
+        self.vlan_name = self.vlan[:4]
         self.tap = f"{self.exp_name}_{self.vlan_name.lower()}"
         self.ns = f"{self.exp_name}_net"
         self._mm = None  # minimega connection
