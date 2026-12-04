@@ -3,6 +3,7 @@
 import pytest
 from box import Box
 
+from phenix_apps.apps import AppBase
 from phenix_apps.apps.mgmt_tap.app import MgmtTap
 
 pytestmark = pytest.mark.app_class(cls=MgmtTap, name="mgmt_tap")
@@ -103,3 +104,31 @@ def test_missing_vlan_error_names_the_alias(mock_app):
 
     with pytest.raises(RuntimeError, match="alias MGMT_9"):
         app.post_start()
+
+
+# --- Tap name ------------------------------------------------------------------
+
+
+def _init_app(mocker, metadata):
+    """Run the real MgmtTap.__init__ with AppBase's stdin parsing stubbed out."""
+
+    def base_init(self, name, stage, dryrun=False):
+        self.name = name
+        self.exp_name = "waterway-range"
+        self.metadata = Box(metadata)
+        self.experiment = Box({"spec": {}})
+
+    mocker.patch.object(AppBase, "__init__", base_init)
+    mocker.patch.object(MgmtTap, "_get_hosts", return_value=["host1"])
+    return MgmtTap("mgmt_tap", "post-start")
+
+
+@pytest.mark.parametrize(
+    ("metadata", "tap"),
+    [({"vlan": "OOB_NET"}, "waterway-_oob_"), ({}, "waterway-_mgmt")],
+)
+def test_tap_name_ends_with_the_vlan_alias(mocker, metadata, tap):
+    """The tap is <experiment[:9]>_<vlan[:4]>, within minimega's 14 characters."""
+    app = _init_app(mocker, metadata)
+    assert app.tap == tap
+    assert len(app.tap) <= 14
