@@ -272,6 +272,62 @@ def stub_disruption(md: dict) -> Disruption:
     return disruption
 
 
+class RecordingMM:
+    """Records the cc commands a component sends, with the cc filter then set."""
+
+    def __init__(self) -> None:
+        self.filter: str | None = None
+        self.sent: list[tuple[str, str | None]] = []
+
+    def cc_filter(self, value: str) -> None:
+        self.filter = value
+
+    def clear_cc_filter(self) -> None:
+        self.filter = None
+
+    def cc_exec_once(self, cmd: str) -> None:
+        self.sent.append((cmd, self.filter))
+
+
+class WithFilterMM(RecordingMM):
+    """A RecordingMM whose minimega has cc with-filter: the client that
+    cc_with_filter returns records its commands with the filter they name."""
+
+    def has_cc_with_filter(self) -> bool:
+        return True
+
+    def cc_with_filter(self, *filters: str) -> RecordingMM:
+        named = RecordingMM()
+        named.filter = " ".join(filters)
+        named.sent = self.sent
+        return named
+
+
+@pytest.mark.parametrize("mm_class", [RecordingMM, WithFilterMM])
+def test_cleanup_sends_every_command_to_the_attacker_alone(monkeypatch, mm_class):
+    monkeypatch.setattr(
+        "phenix_apps.apps.scorch.disruption.disruption.sleep", lambda _: None
+    )
+    disruption = stub_disruption(dos_metadata())
+    disruption.name = "d"
+    disruption.mm = mm_class()
+    monkeypatch.setattr(
+        disruption, "_attacker_extra_interfaces", lambda: ["eth1", "eth2"]
+    )
+
+    disruption.cleanup()
+
+    # A command sent with no filter set reaches every VM of the experiment.
+    assert disruption.mm.sent == [
+        ("pkill dos.py", "name=attacker"),
+        ("pkill hping3", "name=attacker"),
+        ("rm -f /root/out.json", "name=attacker"),
+        ("ip link set eth1 up", "name=attacker"),
+        ("ip link set eth2 up", "name=attacker"),
+    ]
+    assert disruption.mm.filter is None
+
+
 def test_dos_command_includes_args():
     md = dos_metadata()
     assert "--target-ips 10.0.0.5 " in stub_disruption(md)._build_dos_cmd(60, 120)
