@@ -72,7 +72,7 @@ a component without one, including out-of-tree components, reads the raw
 `self.metadata` Box as before, and the base never assigns its `config`. The
 validation helpers and the shared field types (`Name`, `Token`, `Args`,
 `FilterExpr`, `Seconds`, `Hostname`, `Interface`, `FilePath`) live in
-`common/metadata.py` (#160), re-exported from `scorch/app.py`; use them for
+`common/metadata.py`, re-exported from `scorch/app.py`; use them for
 every hostname, interface and path. An `AppBase` app has no `metadata_model`
 hook: it calls `parse_metadata(Model, self.metadata, self.name, "app")` in
 `__init__` (see `apps/harden/`). `Token` and `Args` are plain-character
@@ -181,7 +181,5 @@ input file.
 
 ## CI
 
-`.github/workflows/python.yml` runs `make check` and `make test` here, but only
-for `src/python/**.py` and the workflow file. Run the checks locally after
-changing `pyproject.toml`, the `Makefile`, templates, package data, or scripts,
-because no workflow fires for those paths.
+`.github/workflows/python.yml` runs `make check` and `make test` here for every
+change under `src/python/` and for the workflow file.
