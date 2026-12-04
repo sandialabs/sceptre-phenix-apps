@@ -260,13 +260,15 @@ class CC(ComponentBase):
                         raise AssertionError(f"unhandled VM command {cmd!r}")
 
     def _stage_exec(self, cmd: StageExec) -> None:
-        if cmd.filter:
-            self.mm.cc_filter(cmd.filter)
+        # A command without a filter is for every connected VM, whatever cc
+        # filter an earlier command or another program left set.
+        cc_filter = cmd.filter or utils.CC_FILTER_ALL
 
-        if cmd.once:
-            self.mm.cc_exec_once(cmd.args)
-        else:
-            self.mm.cc_exec(cmd.args)
+        with utils.mm_cc_with_filter(self.mm, cc_filter) as cc:
+            if cmd.once:
+                cc.cc_exec_once(cmd.args)
+            else:
+                cc.cc_exec(cmd.args)
 
         logger.info(
             f"command '{_one_line(cmd.args)}' executed with filter '{cmd.filter}' using cc"
