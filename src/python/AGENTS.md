@@ -80,6 +80,19 @@ allowlists, safe in a minimega command or a `bash -c '...'`; `FilterExpr` also
 takes the `( ) [ ] ! & | < >` of a tcpdump filter, so only pass it to a program
 as arguments, never to a shell.
 
+Send cc commands for chosen VMs through the client that
+`utils.mm_cc_with_filter(mm, cc_filter)` yields, and commands for every VM
+through `utils.mm_cc_with_filter(mm, utils.CC_FILTER_ALL)`. Where minimega has
+`cc with-filter` each command names its filter, and the helper neither sets
+nor clears a `cc filter`; otherwise it sets the filter for the block and
+clears it. So the filter that `mm_cc_with_filter`, `mm_kill_process` and
+`mm_delete_file` leave depends on the minimega: on a new one it is whatever
+was set before, on an older one it is none. Never send a cc command that
+relies on the filter an earlier call left, set or cleared. A filter that is
+left set is also not private: on every minimega, a program that has set no
+filter of its own (each `phenix mm` or `minimega -e` command, a later SCORCH
+process) uses the filter that was set last.
+
 Type metadata strictly: `bool` for flags, `AnyHttpUrl` for URLs, IP types for
 addresses, constrained strings for names and paths. A wrong type or malformed
 value fails, even in a field that is not used yet; do not coerce or fall back
