@@ -166,16 +166,18 @@ Security requirements:
 
 | Workflow | Trigger | Runs |
 |---|---|---|
-| `python.yml` | `src/python/**.py` or the workflow file | `make check`, `make test` in `src/python` |
+| `python.yml` | `src/python/**` or the workflow file | `make check`, `make test` in `src/python` |
 | `go.yml` | `src/go/**.go`, `go.mod`, `go.sum`, or the workflow file | `make check`, `make coverage` in `src/go` |
 | `codespell.yml` | Every pull request | `codespell` with `.codespellrc` |
 | `commits.yml` | Every pull request | Conventional Commit check of each commit subject |
 | `dispatch.yml` | Push to `main`, `sandialabs` only | `apps-update` repository dispatch to `sceptre-phenix` |
 | `release.yml` | Push to `main`, `sandialabs` only; manual dry run | releasaurus release pull request, tag, and notes |
 
-Path filters do not cover every build input. Run the relevant local checks after
-changing `pyproject.toml`, a `Makefile`, templates, package data, scripts, or
-documentation, even when no language workflow fires. Update every affected
+Path filters do not cover every build input. `python.yml` covers all of
+`src/python/`, but `go.yml` covers only Go sources, `go.mod`, and `go.sum`. Run
+the relevant local checks after changing `src/go/Makefile`, templates, scripts,
+the root `Makefile`, or documentation, even when no language workflow fires.
+Update every affected
 filter when adding a source type or moving a build input. Keep action versions
 supported, caches tied to lock or module files, and local commands aligned with
 CI.
