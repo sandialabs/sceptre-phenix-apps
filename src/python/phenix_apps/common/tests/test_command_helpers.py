@@ -235,6 +235,12 @@ class TestMetadataValidators:
             with pytest.raises(AppError):
                 utils.validate_ip(bad, "ip")
 
+    def test_ipv4(self):
+        assert utils.validate_ipv4("10.0.0.1", "mgmt address") == "10.0.0.1"
+        for bad in [None, "fe80::1", "10.0.0.256", "10.0.0.1; reboot", "host"]:
+            with pytest.raises(AppError, match=r"mgmt address .* is not an IPv4"):
+                utils.validate_ipv4(bad, "mgmt address")
+
 
 class TestKafkaIsListener:
     @pytest.fixture

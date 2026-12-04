@@ -1309,6 +1309,17 @@ def validate_ip(value: object, field: str) -> str:
     return str(address)
 
 
+def validate_ipv4(value: object, what: str) -> str:
+    """
+    An IPv4 address, normalized. ``what`` names it in the error, such as
+    "host 'purple' interface 'mgmt' address".
+    """
+    try:
+        return str(ipaddress.IPv4Address(str(value)))
+    except ValueError:
+        raise AppError(f"{what} '{value}' is not an IPv4 address") from None
+
+
 def _validate_mm_filter(cap_filter: str) -> str:
     """
     Ensure a capture filter can be wrapped in single quotes in a raw minimega
