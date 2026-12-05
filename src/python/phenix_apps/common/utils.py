@@ -529,8 +529,8 @@ def _mm_recv_stream(
         if safe_join(path, src.removeprefix("/")).exists()
     }
     quoted_src = '"' + src.replace('"', '\\"') + '"'
-    with mm_cc_filter(mm, f"uuid={uuid}"):
-        cmd_id = mm_command_id_for_host(mm.cc_recv(quoted_src), host)
+    with mm_cc_with_filter(mm, f"uuid={uuid}") as cc:
+        cmd_id = mm_command_id_for_host(cc.cc_recv(quoted_src), host)
 
     if cmd_id in stale_ids:
         raise ValueError(f"receive command {cmd_id} for VM {vm} has a stale '{src}'")
@@ -1432,6 +1432,10 @@ def mm_host_info(mm: minimega.minimega) -> list[dict]:
         raise RuntimeError(f"Failed to get host information: {e}") from e
 
 
+# The cc filter that matches every client, for mm_cc_with_filter.
+CC_FILTER_ALL = "all"
+
+
 @contextmanager
 def mm_cc_filter(mm: minimega.minimega, cc_filter: str) -> Iterator[None]:
     """Set the cc filter for the block and clear it on exit, even on error, so
@@ -1439,12 +1443,89 @@ def mm_cc_filter(mm: minimega.minimega, cc_filter: str) -> Iterator[None]:
 
         with utils.mm_cc_filter(mm, f"uuid={uuid}"):
             mm.cc_exec("...")
+
+    The filter is state that the cc commands of the block read. minimega with
+    ``cc with-filter`` keeps it for each connection, so no other program can
+    change the VMs that the commands of the block reach. The filter is not
+    private: a program that has set no filter of its own, such as each
+    ``minimega -e`` or ``phenix mm`` command, uses the filter that was set
+    last, so the block changes the VMs that its cc commands reach. Older
+    versions keep one filter for the whole namespace, which any other program
+    can also change between the commands of the block. Prefer
+    :func:`mm_cc_with_filter`, which sets no filter where minimega allows it.
     """
+    if not cc_filter.strip():
+        # `cc filter` without a filter shows the filter and sets none
+        raise ValueError("a cc filter is required")
+
     mm.cc_filter(cc_filter)
     try:
         yield
     finally:
         mm.clear_cc_filter()
+
+
+def mm_has_cc_with_filter(mm: minimega.minimega) -> bool:
+    """Whether ``mm`` can name the cc filter in each command (``cc with-filter``).
+
+    False when the minimega Python package or the minimega it is connected to
+    is older than ``cc with-filter``, or when minimega does not answer.
+    """
+    probe = getattr(mm, "has_cc_with_filter", None)
+    if not callable(probe) or not callable(getattr(mm, "cc_with_filter", None)):
+        return False
+
+    try:
+        return probe() is True
+    except (minimega.Error, OSError) as e:
+        logger.debug(f"cannot tell whether minimega has cc with-filter: {e}")
+        return False
+
+
+@contextmanager
+def mm_cc_with_filter(
+    mm: minimega.minimega, cc_filter: str
+) -> Iterator[minimega.minimega]:
+    """Yield a client whose cc commands reach only the clients that match
+    ``cc_filter``. Send the cc commands of the block through it, not ``mm``:
+
+        with utils.mm_cc_with_filter(mm, f"uuid={uuid}") as cc:
+            cc.cc_exec_once("...")
+
+    ``cc_filter`` is one or more ``id=value`` pairs with spaces between them,
+    as for ``cc filter``, or ``"all"`` for every client.
+
+    Where minimega has ``cc with-filter``, each command of the yielded client
+    names the filter itself. No cc filter is set or cleared, so the commands do
+    not depend on a filter that ``mm`` or another program sets, and they leave
+    the filter of ``mm`` as it was. The yielded client sends only cc commands.
+
+    Otherwise this is :func:`mm_cc_filter`: the filter is set on ``mm`` for the
+    block and cleared on exit, and the yielded client is ``mm``. For ``"all"``
+    the filter is cleared before the block. A filter with a quote, a
+    backslash, a ``#`` or a ``$`` is also sent this way, because minimega
+    reads those differently in the two commands.
+
+    So the filter of ``mm`` after the block depends on the minimega: do not
+    send a cc command that relies on it, in either direction. Give every cc
+    command its own filter.
+    """
+    if not cc_filter.strip():
+        raise ValueError(f"a cc filter is required; use {CC_FILTER_ALL!r} for all")
+
+    pairs = None if any(c in cc_filter for c in "\"'\\#$") else cc_filter.split()
+
+    if pairs is not None and mm_has_cc_with_filter(mm):
+        yield mm.cc_with_filter(*pairs)
+        return
+
+    if pairs == [CC_FILTER_ALL]:
+        mm.clear_cc_filter()
+        yield mm
+        return
+
+    with mm_cc_filter(mm, cc_filter):
+        yield mm
 
 
 def mm_kill_process(
@@ -1453,13 +1534,13 @@ def mm_kill_process(
     process: str,
     os_type: str = "linux",
 ) -> None:
-    with mm_cc_filter(mm, cc_filter):
+    with mm_cc_with_filter(mm, cc_filter) as cc:
         if os_type == "linux":
-            mm.cc_exec_once(f"pkill {process}")
+            cc.cc_exec_once(f"pkill {process}")
         elif os_type == "windows":
             # -f: forcefully kill
             # -im: image name to be terminated (iperf3.exe)
-            mm.cc_exec_once(f"taskkill -f -im {process}")
+            cc.cc_exec_once(f"taskkill -f -im {process}")
         else:
             raise ValueError(
                 f"unknown os_type '{os_type}' for mm_kill_process with filter '{cc_filter}'"
@@ -1473,17 +1554,17 @@ def mm_delete_file(
     os_type: str = "linux",
     glob_remove: bool = False,
 ) -> None:
-    with mm_cc_filter(mm, cc_filter):
+    with mm_cc_with_filter(mm, cc_filter) as cc:
         if os_type == "linux":
             if glob_remove:
                 if not filepath.endswith("*"):
                     filepath += "*"
                 # TODO: glob remove relative to arbitrary directory
-                mm.cc_exec_once(
+                cc.cc_exec_once(
                     f"bash -c '/usr/bin/find / -maxdepth 1 -wholename \"{filepath}\" -type f -print0 | /usr/bin/xargs -0 /bin/rm -f'"
                 )
             else:
-                mm.cc_exec_once(f"rm -f {filepath}")
+                cc.cc_exec_once(f"rm -f {filepath}")
         # TODO: this assumes file to delete is on C drive
         elif os_type == "windows":
             if filepath.startswith("/"):
@@ -1494,7 +1575,7 @@ def mm_delete_file(
             if glob_remove and not filepath.endswith("*"):
                 filepath += "*"
 
-            mm.cc_exec_once(f"cmd /c del /q {filepath}")
+            cc.cc_exec_once(f"cmd /c del /q {filepath}")
         else:
             raise ValueError(
                 f"unknown os_type '{os_type}' for mm_delete_file with filter '{cc_filter}'"
