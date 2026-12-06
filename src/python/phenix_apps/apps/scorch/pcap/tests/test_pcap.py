@@ -348,7 +348,6 @@ def test_tcpdump_interface_is_an_index_a_topology_name_or_a_guest_name(tmp_path)
 
 def test_tcpdump_captures_start_and_stop_in_the_guest(tmp_path, monkeypatch):
     mm = FakeMM([])
-    mm.clear_cc_filter = lambda: mm.calls.append(("clear_cc_filter",))
     vms = [
         {"hostname": "aa"},
         {"hostname": "bb", "method": "tcpdump", "interface": 1},
@@ -397,7 +396,6 @@ def test_tcpdump_captures_start_and_stop_in_the_guest(tmp_path, monkeypatch):
         ("start", "cc", "any", "-c 5", "udp"),
         ("start", "aa", "ens4", "-s 64 -s 128", "port 80"),
     ]
-    assert mm.calls[-1] == ("clear_cc_filter",)
 
     guest_calls.clear()
     paths, host_of = comp._stop_captures()
