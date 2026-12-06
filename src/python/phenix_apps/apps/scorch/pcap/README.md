@@ -62,7 +62,7 @@ pcap_metadata.json         capinfos output for each capture, and for merged.pcap
 | `vms[].snaplen` | integer >= 0 | no | `snaplen` | Snaplen for this VM only, overriding `snaplen`. With `method: tcpdump` it is passed as `-s`, after `tcpdump_options`; `-s 0` is tcpdump's default |
 | `vms[].tcpdump_options` | string | no | | Only with `method: tcpdump`: extra tcpdump options (`-c 1000`), no single quotes. Do not pass `-i`, `-U` or `-w`; the component adds them |
 | `filter` | string | no | | BPF filter ([syntax](https://biot.com/capstats/bpf.html)), as for tcpdump (`not port 22`), for every VM without its own. May not contain `'`, `"`, `\`, `#` or line breaks (minimega would misread them) |
-| `snaplen` | integer >= 0 | no | | Bytes kept per packet ([snaplen](https://wiki.wireshark.org/SnapLen)), for every VM without its own. `0` or unset is minimega's 1600-byte default |
+| `snaplen` | integer >= 0 | no | | Bytes kept per packet ([snaplen](https://wiki.wireshark.org/SnapLen)), for every VM without its own. `0` or unset is minimega's 1600-byte default, or tcpdump's with `method: tcpdump` |
 | `create_merged_pcap` | bool | no | `false` | Merge all captures into `merged.pcap` with `mergecap`, moving the originals into `raw/` |
 | `dedupe` | bool | no | `true` | Remove duplicate packets from `merged.pcap` with `editcap -d`. Only used with `create_merged_pcap` |
 | `convert_to_json` | bool | no | `false` | Convert each capture to Elasticsearch bulk JSON (`tshark -T ek`), written next to it as `<name>.jsonl`. The old name `convertToJSON` still works but is deprecated and logs a warning |
