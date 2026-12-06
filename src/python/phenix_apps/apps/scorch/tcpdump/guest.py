@@ -80,10 +80,11 @@ def start_capture(
         f"echo $$ > {pidfile}\nexec tcpdump {' '.join(args)} 2> {errfile}\n",
     )
 
-    utils.mm_cc_filter_vm(mm, hostname)
-    if iface != "any":
-        mm.cc_exec(f"ip link set {iface} up")
-    mm.cc_background(f"bash {launcher}")
+    uuid, _ = utils.mm_cc_client_locate(mm, hostname)
+    with utils.mm_cc_filter(mm, f"uuid={uuid}"):
+        if iface != "any":
+            mm.cc_exec(f"ip link set {iface} up")
+        mm.cc_background(f"bash {launcher}")
 
 
 def interface_at(component: ComponentBase, hostname: str, index: int) -> str:
@@ -126,9 +127,9 @@ def stop_capture(component: ComponentBase, hostname: str, iface: str, dst: str) 
     utils.mm_recv(mm, hostname, f"/dump-{iface}.pcap", dst)
     # target the VM explicitly (by UUID, like the helpers above); this
     # used to rely on whichever filter they happened to leave behind
-    utils.mm_cc_filter_vm(mm, hostname)
-    mm.cc_exec(f"rm -f /dump-{iface}.pcap {pidfile} /dump-{iface}.err")
-    mm.clear_cc_filter()
+    uuid, _ = utils.mm_cc_client_locate(mm, hostname)
+    with utils.mm_cc_filter(mm, f"uuid={uuid}"):
+        mm.cc_exec(f"rm -f /dump-{iface}.pcap {pidfile} /dump-{iface}.err")
 
     logger.info(f"done copying PCAP file from node {hostname}")
 
