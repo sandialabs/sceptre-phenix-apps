@@ -6,6 +6,7 @@ import pytest
 from box import Box
 
 from phenix_apps.apps.scorch.app import parse_metadata, validate_metadata
+from phenix_apps.apps.scorch.tcpdump import guest
 from phenix_apps.apps.scorch.tcpdump.tcpdump import TCPDump, TCPDumpMetadata
 from phenix_apps.common.logger import logger
 from phenix_apps.testing.readme import readme_components
@@ -169,7 +170,7 @@ def make_component(md, tmp_path, monkeypatch, scorch=None, exec_results=None):
     sent: dict[str, str] = {}
     component.sent = sent
 
-    def exec_wait(mm_, vm, cmd):
+    def exec_wait(_mm, vm, cmd):
         waited.append((vm, cmd))
         for prefix, res in (exec_results or {}).items():
             if cmd.startswith(prefix):
@@ -178,14 +179,14 @@ def make_component(md, tmp_path, monkeypatch, scorch=None, exec_results=None):
 
     monkeypatch.setattr("phenix_apps.common.utils.mm_exec_wait", exec_wait)
 
-    def send_wait(mm_, vm, src, exp_name):
+    def send_wait(_mm, vm, src, exp_name):
         sent[Path(src).name] = Path(src).read_text()
 
     monkeypatch.setattr("phenix_apps.common.utils.mm_cc_send_wait", send_wait)
     monkeypatch.setattr("phenix_apps.common.utils.mm_recv", lambda *a: None)
     monkeypatch.setattr(
-        "phenix_apps.common.utils.mm_cc_filter_vm",
-        lambda mm_, vm: mm_.cc_filter(f"uuid=of-{vm}"),
+        "phenix_apps.common.utils.mm_cc_client_locate",
+        lambda _mm, vm: (f"of-{vm}", "host"),
     )
     return component, mm, waited
 
@@ -360,3 +361,45 @@ def test_stage_list_warnings(monkeypatch, tmp_path, caplog_loguru, run, message)
     else:
         assert "stop list" not in log
         assert "collector" not in log
+
+
+def test_start_logs_the_deprecation(monkeypatch, tmp_path, caplog_loguru):
+    component, _, _ = make_component(MD, tmp_path, monkeypatch)
+
+    component.start()
+
+    assert (
+        "WARNING: the tcpdump component is deprecated; use the pcap component "
+        "with method: tcpdump" in caplog_loguru()
+    )
+
+
+def test_interface_at_counts_links_as_phenix_startup_does(monkeypatch):
+    out = (
+        "1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN\\    link/loopback\n"
+        "2: ens3: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel\\    link/ether\n"
+        "3: eth1@if7: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue\\    link/ether\n"
+    )
+    monkeypatch.setattr(
+        guest.utils, "mm_exec_wait", lambda mm, host, cmd: {"stdout": out}
+    )
+    comp = Box(mm=None)
+
+    assert guest.interface_at(comp, "aa", 0) == "ens3"
+    assert guest.interface_at(comp, "aa", 1) == "eth1"
+    with pytest.raises(
+        RuntimeError, match="interface 2 does not exist in VM aa; it has 2: ens3, eth1"
+    ):
+        guest.interface_at(comp, "aa", 2)
+
+
+def test_start_clears_the_cc_filter_when_a_command_fails(monkeypatch, tmp_path):
+    component, mm, _ = make_component(MD, tmp_path, monkeypatch)
+
+    def fail(cmd):
+        raise RuntimeError("cc failed")
+
+    mm.cc_background = fail
+    with pytest.raises(RuntimeError, match="cc failed"):
+        component.start()
+    assert mm.filter == ""

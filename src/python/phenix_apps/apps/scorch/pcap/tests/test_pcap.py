@@ -23,7 +23,7 @@ def readme_examples() -> list[dict]:
 
 
 def test_readme_has_examples():
-    assert len(readme_examples()) == 2
+    assert len(readme_examples()) == 3
 
 
 @pytest.mark.parametrize("cmp", readme_examples(), ids=lambda c: c["name"])
@@ -281,3 +281,163 @@ def test_start_ignores_no_capture_error_on_leftover_delete(tmp_path):
 
     assert ("capture", "aa", 0) in mm.calls
     assert ("clear", "pcap") not in mm.calls
+
+
+@pytest.mark.parametrize(
+    ("vm", "message"),
+    [
+        (
+            {"tcpdump_options": "-c 5"},
+            "tcpdump_options: only used with method: tcpdump",
+        ),
+        ({"method": "tshark", "interface": "eth1"}, r"vms\.0\.method"),
+        (
+            {"method": "tcpdump", "interface": "eth1", "tcpdump_options": "-w 'x'"},
+            "tcpdump_options",
+        ),
+    ],
+)
+def test_bad_method_metadata_is_rejected(vm, message):
+    md = {"vms": [{"hostname": "aa", **vm}]}
+    with pytest.raises(ValueError, match=message):
+        parse_metadata(PCAPMetadata, md, "p")
+
+
+def topology_component(mm, tmp_path, vms, **md):
+    """A component whose nodes aa, bb and cc have the interfaces IF0 and IF1."""
+
+    comp = component(mm)
+    comp.name, comp.base_dir = "pcap", tmp_path
+    comp._check_run_order = lambda: None
+    ifaces = [Box(name="IF0"), Box(name="IF1")]
+    comp.extract_node = lambda host: Box(hostname=host, network=Box(interfaces=ifaces))
+    comp.config = PCAPMetadata.model_validate({**md, "vms": vms})
+    return comp
+
+
+@pytest.mark.parametrize(
+    "vms",
+    [
+        [{"hostname": "aa", "interface": 1}, {"hostname": "aa", "interface": "IF1"}],
+        [
+            {"hostname": "aa", "interface": "IF1"},
+            {"hostname": "aa", "interface": 1, "method": "tcpdump"},
+        ],
+    ],
+    ids=["index and name", "both methods"],
+)
+def test_captures_writing_the_same_file_are_rejected(vms, tmp_path):
+    comp = topology_component(FakeMM([]), tmp_path, vms)
+    with pytest.raises(ValueError, match=r"more than one capture writes aa-1\.pcap"):
+        comp._captures()
+
+
+def test_tcpdump_interface_is_an_index_a_topology_name_or_a_guest_name(tmp_path):
+    vms = [
+        {"hostname": "aa", "method": "tcpdump"},
+        {"hostname": "bb", "method": "tcpdump", "interface": "IF1"},
+        {"hostname": "cc", "method": "tcpdump", "interface": "any"},
+    ]
+    comp = topology_component(FakeMM([]), tmp_path, vms)
+    assert [(c.file, c.index) for c in comp._captures()] == [
+        ("aa-0.pcap", 0),
+        ("bb-1.pcap", 1),
+        ("cc-any.pcap", None),
+    ]
+
+
+def test_tcpdump_captures_start_and_stop_in_the_guest(tmp_path, monkeypatch):
+    mm = FakeMM([])
+    vms = [
+        {"hostname": "aa"},
+        {"hostname": "bb", "method": "tcpdump", "interface": 1},
+        {
+            "hostname": "cc",
+            "method": "tcpdump",
+            "interface": "any",
+            "filter": "udp",
+            "snaplen": 0,
+            "tcpdump_options": "-c 5",
+        },
+        {
+            "hostname": "aa",
+            "method": "tcpdump",
+            "interface": "IF1",
+            "tcpdump_options": "-s 64",
+        },
+    ]
+    comp = topology_component(mm, tmp_path, vms, filter="port 80", snaplen=128)
+    comp.get_host_and_iface = lambda cfg: (
+        cfg["hostname"],
+        {0: 0, "IF1": 1, 1: 1}[cfg["interface"]],
+    )
+    guest_calls = []
+    monkeypatch.setattr(
+        "phenix_apps.apps.scorch.tcpdump.guest.interface_at",
+        lambda c, host, index: f"ens{index + 3}",
+    )
+    monkeypatch.setattr(
+        "phenix_apps.apps.scorch.tcpdump.guest.start_capture",
+        lambda c, *a: guest_calls.append(("start", *a)),
+    )
+    monkeypatch.setattr(
+        "phenix_apps.apps.scorch.tcpdump.guest.stop_capture",
+        lambda c, *a: guest_calls.append(("stop", *a)),
+    )
+
+    comp.start()
+
+    # minimega captures only the minimega VM; the guest captures get the same
+    # filter and snaplen, the snaplen after the VM's own tcpdump_options
+    assert ("capture", "aa", 0) in mm.calls
+    assert not [c for c in mm.calls if c[0] == "capture" and c[1] != "aa"]
+    assert guest_calls == [
+        ("start", "bb", "ens4", "-s 128", "port 80"),
+        ("start", "cc", "any", "-c 5 -s 0", "udp"),
+        ("start", "aa", "ens4", "-s 64 -s 128", "port 80"),
+    ]
+
+    guest_calls.clear()
+    paths, host_of = comp._stop_captures()
+
+    assert guest_calls == [
+        ("stop", "bb", "ens4", str(tmp_path / "bb-1.pcap")),
+        ("stop", "cc", "any", str(tmp_path / "cc-any.pcap")),
+        ("stop", "aa", "ens4", str(tmp_path / "aa-1.pcap")),
+    ]
+    assert paths == [
+        tmp_path / "aa-0.pcap",
+        tmp_path / "bb-1.pcap",
+        tmp_path / "cc-any.pcap",
+        tmp_path / "aa-1.pcap",
+    ]
+    assert host_of == {
+        "aa-0.pcap": "aa",
+        "bb-1.pcap": "bb",
+        "cc-any.pcap": "cc",
+        "aa-1.pcap": "aa",
+    }
+
+
+def test_tcpdump_captures_on_one_guest_interface_are_rejected(tmp_path, monkeypatch):
+    vms = [
+        {"hostname": "bb", "method": "tcpdump", "interface": 1},
+        {"hostname": "bb", "method": "tcpdump", "interface": "ens4"},
+    ]
+    mm = FakeMM([])
+    comp = topology_component(mm, tmp_path, vms)
+    comp.get_host_and_iface = lambda cfg: (cfg["hostname"], cfg["interface"])
+    monkeypatch.setattr(
+        "phenix_apps.apps.scorch.tcpdump.guest.interface_at",
+        lambda c, host, index: f"ens{index + 3}",
+    )
+    started = []
+    monkeypatch.setattr(
+        "phenix_apps.apps.scorch.tcpdump.guest.start_capture",
+        lambda c, *a: started.append(a),
+    )
+
+    with pytest.raises(ValueError, match="more than one tcpdump capture on bb ens4"):
+        comp.start()
+    assert started == []
+    assert not [c for c in mm.calls if c[0] == "capture"]

@@ -1,5 +1,8 @@
 # tcpdump Component
 
+> Deprecated: use the [`pcap` component](../pcap/README.md) with
+> `method: tcpdump`. This component still works and logs a warning in `start`.
+
 Runs `tcpdump` inside VMs through miniccc, then copies the captures back and
 can convert them to JSON for Filebeat. The `pcap` component captures from
 outside the VM with minimega instead.
