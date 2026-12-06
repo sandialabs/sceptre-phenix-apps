@@ -170,7 +170,7 @@ def make_component(md, tmp_path, monkeypatch, scorch=None, exec_results=None):
     sent: dict[str, str] = {}
     component.sent = sent
 
-    def exec_wait(mm_, vm, cmd):
+    def exec_wait(_mm, vm, cmd):
         waited.append((vm, cmd))
         for prefix, res in (exec_results or {}).items():
             if cmd.startswith(prefix):
@@ -179,14 +179,14 @@ def make_component(md, tmp_path, monkeypatch, scorch=None, exec_results=None):
 
     monkeypatch.setattr("phenix_apps.common.utils.mm_exec_wait", exec_wait)
 
-    def send_wait(mm_, vm, src, exp_name):
+    def send_wait(_mm, vm, src, exp_name):
         sent[Path(src).name] = Path(src).read_text()
 
     monkeypatch.setattr("phenix_apps.common.utils.mm_cc_send_wait", send_wait)
     monkeypatch.setattr("phenix_apps.common.utils.mm_recv", lambda *a: None)
     monkeypatch.setattr(
         "phenix_apps.common.utils.mm_cc_client_locate",
-        lambda mm_, vm: (f"of-{vm}", "host"),
+        lambda _mm, vm: (f"of-{vm}", "host"),
     )
     return component, mm, waited
 
