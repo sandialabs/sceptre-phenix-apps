@@ -191,6 +191,17 @@ class PCAP(ComponentBase):
         self._check_run_order()
 
         captures = self._captures()
+        # resolved before anything starts: an index and a guest name can be
+        # one interface, and two tcpdumps on it share the guest's files
+        guests = [
+            (c, self._guest_iface(c)) for c in captures if c.vm.method == "tcpdump"
+        ]
+        targets = [f"{c.vm.hostname} {iface}" for c, iface in guests]
+        if dupes := sorted({t for t in targets if targets.count(t) > 1}):
+            raise ValueError(
+                f"vms: more than one tcpdump capture on {', '.join(dupes)}; "
+                "capture each interface once"
+            )
         vms = [c for c in captures if c.vm.method == "minimega"]
         # Delete only our own leftover captures. "clear capture pcap" stops
         # every capture in the namespace, including other components' (mm's
@@ -221,17 +232,16 @@ class PCAP(ComponentBase):
             # unset, so they do not apply to later captures in the namespace
             self._set_capture_options(None, None)
 
-        guest_captures = [c for c in captures if c.vm.method == "tcpdump"]
-        for c in guest_captures:
+        for c, iface in guests:
             snaplen = self.config.snaplen if c.vm.snaplen is None else c.vm.snaplen
             options = c.vm.tcpdump_options or ""
-            # last, so it wins over a -s in tcpdump_options
-            if snaplen:
+            # last, so it wins over a -s in tcpdump_options; 0 included
+            if snaplen is not None:
                 options = f"{options} -s {snaplen}".strip()
             guest.start_capture(
                 self,
                 c.vm.hostname,
-                self._guest_iface(c),
+                iface,
                 options,
                 c.vm.filter or self.config.filter or "",
             )
