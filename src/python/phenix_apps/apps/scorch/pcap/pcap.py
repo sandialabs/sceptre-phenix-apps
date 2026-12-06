@@ -1,6 +1,5 @@
 import shutil
 import subprocess
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
@@ -60,18 +59,19 @@ class VM(MetadataBlock):
     filter: Bpf | None = None
     snaplen: NonNegativeInt | None = None
     # extra tcpdump options, only with method: tcpdump
-    options: GuestOptions | None = None
+    tcpdump_options: GuestOptions | None = None
 
     @model_validator(mode="after")
     def _check_method(self) -> Self:
-        if self.method != "tcpdump" and self.options is not None:
-            raise ValueError("options: only used with method: tcpdump")
+        if self.method != "tcpdump" and self.tcpdump_options is not None:
+            raise ValueError("tcpdump_options: only used with method: tcpdump")
         return self
 
 
-@dataclass(frozen=True)
-class Capture:
+class Capture(BaseModel):
     """A VM's capture, resolved against the topology."""
+
+    model_config = ConfigDict(frozen=True)
 
     vm: VM
     # file name on the head node: <hostname>-<index>.pcap, or
@@ -151,10 +151,16 @@ class PCAP(ComponentBase):
         captures = []
         for vm in self.config.vms:
             if vm.method == "tcpdump" and not self._in_topology(vm):
-                captures.append(Capture(vm, f"{vm.hostname}-{vm.interface}.pcap", None))
+                captures.append(
+                    Capture(
+                        vm=vm, file=f"{vm.hostname}-{vm.interface}.pcap", index=None
+                    )
+                )
                 continue
             hostname, index = self.get_host_and_iface(Box(vm.model_dump()))
-            captures.append(Capture(vm, f"{hostname}-{index}.pcap", index))
+            captures.append(
+                Capture(vm=vm, file=f"{hostname}-{index}.pcap", index=index)
+            )
 
         files = [c.file for c in captures]
         if dupes := sorted({f for f in files if files.count(f) > 1}):
@@ -218,8 +224,8 @@ class PCAP(ComponentBase):
         guest_captures = [c for c in captures if c.vm.method == "tcpdump"]
         for c in guest_captures:
             snaplen = self.config.snaplen if c.vm.snaplen is None else c.vm.snaplen
-            options = c.vm.options or ""
-            # last, so it wins over a -s in options
+            options = c.vm.tcpdump_options or ""
+            # last, so it wins over a -s in tcpdump_options
             if snaplen:
                 options = f"{options} -s {snaplen}".strip()
             guest.start_capture(

@@ -59,8 +59,8 @@ pcap_metadata.json         capinfos output for each capture, and for merged.pcap
 | `vms[].method` | `minimega` or `tcpdump` | no | `minimega` | Capture in minimega's virtual switch, or run `tcpdump` in the VM |
 | `vms[].interface` | index or name | no | `0` | Interface to capture on: an index into the VM's interfaces (`0` is the first, which may be `MGMT`) or an interface name in the topology (at most 15 characters). With `method: tcpdump`, also a guest interface that is not in the topology, such as `any` or `lo` |
 | `vms[].filter` | string | no | `filter` | BPF filter for this VM only, overriding `filter` |
-| `vms[].snaplen` | integer >= 0 | no | `snaplen` | Snaplen for this VM only, overriding `snaplen`. With `method: tcpdump` it is passed as `-s`, after `options` |
-| `vms[].options` | string | no | | Only with `method: tcpdump`: extra tcpdump options (`-c 1000`), no single quotes. Do not pass `-i`, `-U` or `-w`; the component adds them |
+| `vms[].snaplen` | integer >= 0 | no | `snaplen` | Snaplen for this VM only, overriding `snaplen`. With `method: tcpdump` it is passed as `-s`, after `tcpdump_options` |
+| `vms[].tcpdump_options` | string | no | | Only with `method: tcpdump`: extra tcpdump options (`-c 1000`), no single quotes. Do not pass `-i`, `-U` or `-w`; the component adds them |
 | `filter` | string | no | | BPF filter ([syntax](https://biot.com/capstats/bpf.html)), as for tcpdump (`not port 22`), for every VM without its own. May not contain `'`, `"`, `\`, `#` or line breaks (minimega would misread them) |
 | `snaplen` | integer >= 0 | no | | Bytes kept per packet ([snaplen](https://wiki.wireshark.org/SnapLen)), for every VM without its own. `0` or unset is minimega's 1600-byte default |
 | `create_merged_pcap` | bool | no | `false` | Merge all captures into `merged.pcap` with `mergecap`, moving the originals into `raw/` |
@@ -165,7 +165,7 @@ components:
         - hostname: scada
           method: tcpdump
           interface: 1
-          options: -c 10000
+          tcpdump_options: -c 10000
 ```
 
 To check a config before an experiment: `phenix-scorch-validate scenario.yaml`
