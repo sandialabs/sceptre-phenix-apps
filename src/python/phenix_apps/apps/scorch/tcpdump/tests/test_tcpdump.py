@@ -185,8 +185,8 @@ def make_component(md, tmp_path, monkeypatch, scorch=None, exec_results=None):
     monkeypatch.setattr("phenix_apps.common.utils.mm_cc_send_wait", send_wait)
     monkeypatch.setattr("phenix_apps.common.utils.mm_recv", lambda *a: None)
     monkeypatch.setattr(
-        "phenix_apps.common.utils.mm_cc_filter_vm",
-        lambda mm_, vm: mm_.cc_filter(f"uuid=of-{vm}"),
+        "phenix_apps.common.utils.mm_cc_client_locate",
+        lambda mm_, vm: (f"of-{vm}", "host"),
     )
     return component, mm, waited
 
@@ -391,3 +391,15 @@ def test_interface_at_counts_links_as_phenix_startup_does(monkeypatch):
         RuntimeError, match="interface 2 does not exist in VM aa; it has 2: ens3, eth1"
     ):
         guest.interface_at(comp, "aa", 2)
+
+
+def test_start_clears_the_cc_filter_when_a_command_fails(monkeypatch, tmp_path):
+    component, mm, _ = make_component(MD, tmp_path, monkeypatch)
+
+    def fail(cmd):
+        raise RuntimeError("cc failed")
+
+    mm.cc_background = fail
+    with pytest.raises(RuntimeError, match="cc failed"):
+        component.start()
+    assert mm.filter == ""
