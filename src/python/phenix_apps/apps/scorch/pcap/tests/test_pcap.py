@@ -286,9 +286,15 @@ def test_start_ignores_no_capture_error_on_leftover_delete(tmp_path):
 @pytest.mark.parametrize(
     ("vm", "message"),
     [
-        ({"options": "-c 5"}, "options: only used with method: tcpdump"),
+        (
+            {"tcpdump_options": "-c 5"},
+            "tcpdump_options: only used with method: tcpdump",
+        ),
         ({"method": "tshark", "interface": "eth1"}, r"vms\.0\.method"),
-        ({"method": "tcpdump", "interface": "eth1", "options": "-w 'x'"}, "options"),
+        (
+            {"method": "tcpdump", "interface": "eth1", "tcpdump_options": "-w 'x'"},
+            "tcpdump_options",
+        ),
     ],
 )
 def test_bad_method_metadata_is_rejected(vm, message):
@@ -352,9 +358,14 @@ def test_tcpdump_captures_start_and_stop_in_the_guest(tmp_path, monkeypatch):
             "interface": "any",
             "filter": "udp",
             "snaplen": 0,
-            "options": "-c 5",
+            "tcpdump_options": "-c 5",
         },
-        {"hostname": "aa", "method": "tcpdump", "interface": "IF1", "options": "-s 64"},
+        {
+            "hostname": "aa",
+            "method": "tcpdump",
+            "interface": "IF1",
+            "tcpdump_options": "-s 64",
+        },
     ]
     comp = topology_component(mm, tmp_path, vms, filter="port 80", snaplen=128)
     comp.get_host_and_iface = lambda cfg: (
@@ -378,7 +389,7 @@ def test_tcpdump_captures_start_and_stop_in_the_guest(tmp_path, monkeypatch):
     comp.start()
 
     # minimega captures only the minimega VM; the guest captures get the same
-    # filter and snaplen, the snaplen after the VM's own options
+    # filter and snaplen, the snaplen after the VM's own tcpdump_options
     assert ("capture", "aa", 0) in mm.calls
     assert not [c for c in mm.calls if c[0] == "capture" and c[1] != "aa"]
     assert guest_calls == [
