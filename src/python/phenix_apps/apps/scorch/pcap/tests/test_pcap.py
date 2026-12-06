@@ -393,7 +393,7 @@ def test_tcpdump_captures_start_and_stop_in_the_guest(tmp_path, monkeypatch):
     assert not [c for c in mm.calls if c[0] == "capture" and c[1] != "aa"]
     assert guest_calls == [
         ("start", "bb", "ens4", "-s 128", "port 80"),
-        ("start", "cc", "any", "-c 5", "udp"),
+        ("start", "cc", "any", "-c 5 -s 0", "udp"),
         ("start", "aa", "ens4", "-s 64 -s 128", "port 80"),
     ]
 
@@ -417,3 +417,27 @@ def test_tcpdump_captures_start_and_stop_in_the_guest(tmp_path, monkeypatch):
         "cc-any.pcap": "cc",
         "aa-1.pcap": "aa",
     }
+
+
+def test_tcpdump_captures_on_one_guest_interface_are_rejected(tmp_path, monkeypatch):
+    vms = [
+        {"hostname": "bb", "method": "tcpdump", "interface": 1},
+        {"hostname": "bb", "method": "tcpdump", "interface": "ens4"},
+    ]
+    mm = FakeMM([])
+    comp = topology_component(mm, tmp_path, vms)
+    comp.get_host_and_iface = lambda cfg: (cfg["hostname"], cfg["interface"])
+    monkeypatch.setattr(
+        "phenix_apps.apps.scorch.tcpdump.guest.interface_at",
+        lambda c, host, index: f"ens{index + 3}",
+    )
+    started = []
+    monkeypatch.setattr(
+        "phenix_apps.apps.scorch.tcpdump.guest.start_capture",
+        lambda c, *a: started.append(a),
+    )
+
+    with pytest.raises(ValueError, match="more than one tcpdump capture on bb ens4"):
+        comp.start()
+    assert started == []
+    assert not [c for c in mm.calls if c[0] == "capture"]
