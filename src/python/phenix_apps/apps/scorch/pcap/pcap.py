@@ -235,8 +235,6 @@ class PCAP(ComponentBase):
                 options,
                 c.vm.filter or self.config.filter or "",
             )
-        if guest_captures:
-            self.mm.clear_cc_filter()
 
         logger.info(f"Started user component: {self.name}")
 
