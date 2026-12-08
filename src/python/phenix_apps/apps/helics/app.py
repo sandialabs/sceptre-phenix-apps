@@ -157,13 +157,22 @@ class Helics(AppBase):
 
             configs[hostname] = broker_configs
 
+        def flag(key, default=False):
+            return str(broker_md.get(key, default)).lower() == "true"
+
+        flags = {
+            "dynamic": flag("dynamic"),
+            "disconnect": flag("disconnect-on-lost-connection", True),
+            "web": flag("web"),
+        }
+
         for hostname, broker_configs in configs.items():
             utils.validate_hostname(hostname)
             start_file = utils.safe_join(self.helics_dir, f"{hostname}-broker.sh")
 
             with start_file.open("w") as f:
                 utils.mako_serve_template(
-                    "broker.mako", templates, f, configs=broker_configs
+                    "broker.mako", templates, f, configs=broker_configs, flags=flags
                 )
 
             dst = "/etc/phenix/startup/90-helics-broker.sh"
