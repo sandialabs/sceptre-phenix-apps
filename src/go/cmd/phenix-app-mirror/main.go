@@ -737,6 +737,14 @@ func cleanup(log *slog.Logger, exp *types.Experiment, dryrun bool) error {
 		return fmt.Errorf("extracting app metadata: %w", err)
 	}
 
+	// post-start records the status, and it does not run when the experiment
+	// stops first, for example while delayed VMs still wait to start.
+	if exp.Status.AppStatus()["mirror"] == nil {
+		log.Info("no mirror app status in experiment, nothing to clean up")
+
+		return nil
+	}
+
 	cluster := cluster(exp)
 
 	var status MirrorAppStatus

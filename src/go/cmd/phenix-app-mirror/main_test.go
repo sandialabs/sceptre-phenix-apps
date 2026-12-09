@@ -6,6 +6,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"phenix-apps/util"
+	"phenix/types"
 )
 
 func TestFilterVMs(t *testing.T) {
@@ -104,4 +107,46 @@ func testMetadata(vlans []string, routed bool) MirrorHostMetadata {
 		SetupOVS:     false,
 		MirrorRouted: routed,
 	}
+}
+
+func TestCleanupWithoutMirrorStatusIsNoOp(t *testing.T) {
+	t.Parallel()
+
+	for name, apps := range map[string]string{
+		"no app status":    `{}`,
+		"only another app": `{"tap": {"host": "node1"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			exp := testExperiment(t, apps)
+			require.NoError(t, cleanup(slog.Default(), exp, false))
+		})
+	}
+}
+
+func TestCleanupRejectsMalformedMirrorStatus(t *testing.T) {
+	t.Parallel()
+
+	exp := testExperiment(t, `{"mirror": "not a status"}`)
+	require.ErrorContains(t, cleanup(slog.Default(), exp, false), "decoding app status")
+}
+
+// testExperiment has the mirror app and no scheduled VMs, so cleanup makes no
+// minimega calls.
+func testExperiment(t *testing.T, appStatus string) *types.Experiment {
+	t.Helper()
+
+	exp, err := util.DecodeExperiment([]byte(`{
+		"metadata": {"name": "exp"},
+		"spec": {
+			"experimentName": "exp",
+			"defaultBridge": "phenix",
+			"scenario": {"apps": [{"name": "mirror"}]}
+		},
+		"status": {"apps": ` + appStatus + `}
+	}`))
+	require.NoError(t, err)
+
+	return exp
 }
