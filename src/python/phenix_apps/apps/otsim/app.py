@@ -81,6 +81,26 @@ class OTSim(AppBase):
             return 5
         return None
 
+    def __helics_option(self, md, name):
+        """
+        An on/off helics setting; a host value wins over the app value, and an
+        unset or null one falls back to it. As with utils.annotation_true, a
+        set value is on unless it reads as false; strings are read as YAML
+        words, so "on" and "yes" are on and "off" and "no" are off.
+        """
+        for metadata in (md, self.metadata):
+            value = (metadata.get("helics") or {}).get(name)
+
+            if value is None:
+                continue
+
+            if isinstance(value, str):
+                return value.strip().lower() not in {"", "false", "no", "off", "0"}
+
+            return value not in (False, 0)
+
+        return False
+
     def __init_defaults(self):
         self.default_infrastructure: str = self.metadata.get(
             "infrastructure", "power-distribution"
@@ -199,6 +219,11 @@ class OTSim(AppBase):
                 end_time = ET.SubElement(io, "end-time")
 
                 end_time.text = self.end_time
+
+                # Written only when asked for, so configs stay as they were.
+                for option in ("reconnectable", "reentrant"):
+                    if self.__helics_option(md, option):
+                        ET.SubElement(io, option).text = "true"
 
                 if "helics" in md:
                     if "broker" in md["helics"]:
