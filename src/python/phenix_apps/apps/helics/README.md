@@ -87,3 +87,6 @@ spec:
 | `broker.root` | String | Yes | - | Endpoint details for root broker (`hostname\|iface` or IP). |
 | `broker.log-level` | String | No | `summary` | HELICS broker log level. |
 | `broker.log-dir` | String | No | `/var/log` | Directory for broker logs. |
+| `broker.dynamic` | Boolean | No | `false` | Start the root and every sub broker with `--dynamic`, so federates can join late or rejoin. |
+| `broker.disconnect-on-lost-connection` | Boolean | No | `true` | Add `--disconnect_on_lost_connection` to every broker whose `helics_broker --help` lists it. Released HELICS doesn't, and its command line stays the same. |
+| `broker.web` | Boolean | No | `false` | Start a root broker without sub brokers with `--web`. A root with sub brokers always has it. |
