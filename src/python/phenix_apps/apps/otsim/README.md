@@ -44,6 +44,16 @@ spec:
           scan-rate: 5      # DNP3 master scan rate in seconds; FEPs default to 5 when
                             # `helics` is set, fd-clients only use it if set explicitly,
                             # otherwise the ot-sim default (30) applies
+          # Both default to false, and nothing is written to the I/O module
+          # config unless set. They need HELICS brokers that take late
+          # federates (started with `--dynamic`, which the helics app does
+          # not do) and a version of ot-sim whose I/O module knows the
+          # options; older versions ignore them.
+          reconnectable: true # take up the values of a federate that left the
+                              # federation and joined again, instead of keeping
+                              # the last value it published before it left
+          reentrant: true     # let a restarted I/O module join the federation
+                              # again under the same name
         message-bus:
           pull-endpoint: tcp://127.0.0.1:1234 # this is the default
           pub-endpoint: tcp://127.0.0.1:5678  # this is the default
@@ -145,6 +155,8 @@ spec:
             federate: # value can be a string or map; string value used directly as name for federate
               name: outstation-fed # name to use for this federate; defaults to hostname if not provided
               log-level: SUMMARY   # log level to pass to I/O module's init string; this is the default
+            reconnectable: false # defaults to helics.reconnectable in app metadata if not set here
+            reentrant: false     # defaults to helics.reentrant in app metadata if not set here
 
           # The `modbus` and `dnp3` sections can take two forms. The first
           # is an array of device name/type configs, in which case the app
