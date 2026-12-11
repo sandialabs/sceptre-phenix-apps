@@ -63,6 +63,7 @@
 /src/python/phenix_apps/apps/helics/        @activeshadow @glattercj @Astarry
 /src/python/phenix_apps/apps/ignition/      @nblair2
 /src/python/phenix_apps/apps/mgmt_tap/      @mgaliar @cmulk
+/src/python/phenix_apps/apps/nsm/           @adamsrnmsu
 /src/python/phenix_apps/apps/otsim/         @activeshadow @cmulk @glattercj @nblair2
 /src/python/phenix_apps/apps/protonuke/     @activeshadow @GhostofGoes
 /src/python/phenix_apps/apps/scale/         @glattercj @GhostofGoes
