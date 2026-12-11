@@ -35,6 +35,7 @@ PROTOCOLS = tuple(Register.TYPE)
 # also asked for the types it does *not* support -- that is what pins which
 # combinations are valid. 5 stands in for a non-string type.
 DEVICE_TYPES = (
+    "alert",
     "analog-read",
     "analog-read-write",
     "battstack",
@@ -155,3 +156,18 @@ def test_the_table_declares_only_known_keys():
             where = f"{infrastructure}.{device_type}"
             assert set(fields) <= {"range", *FIELD_TYPES}, where
             assert fields, f"{where} declares nothing"
+
+
+def test_alert_device_is_one_binary_read_point_and_no_output():
+    """A provider status flag such as bus-alert: only `active`, read only."""
+
+    device = get_fdconfig_class("power-transmission").create_device(
+        "alert", "bus-alert", "dnp3"
+    )
+
+    assert [(r.regtype, r.field) for r in device.registers] == [
+        ("binary-input", "active")
+    ]
+    assert device.fields["binary-read"] == ["active"]
+    assert not device.fields["binary-read-write"]
+    assert not device.fields["analog-read"]

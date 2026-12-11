@@ -1,3 +1,4 @@
+batch-process | 'alert' | * | raises AppError
 batch-process | 'analog-read' | * | raises AppError
 batch-process | 'analog-read-write' | * | raises AppError
 batch-process | 'battstack' | * | raises AppError
@@ -64,6 +65,7 @@ batch-process | 'valve' | bacnet | range=(0, 1000) infrastructure=batch-process 
 batch-process | 'valve' | iec60870-5-104 | range=(0, 1000) infrastructure=batch-process analog-read=[] analog-read-write=[] binary-read=['open'] binary-read-write=['open'] registers=binary-input:1 open; binary-output:2 open
 batch-process | 'water' | * | raises AppError
 batch-process | 5 | * | raises AppError
+battery | 'alert' | * | raises AppError
 battery | 'analog-read' | * | raises AppError
 battery | 'analog-read-write' | * | raises AppError
 battery | 'battstack' | dnp3 | range=(-32767.0, 32767.0) infrastructure=battery analog-read=['istack', 'vstack'] analog-read-write=[] binary-read=[] binary-read-write=[] registers=analog-input:0 istack; analog-input:1 vstack
@@ -115,6 +117,7 @@ battery | 'transformer' | * | raises AppError
 battery | 'valve' | * | raises AppError
 battery | 'water' | * | raises AppError
 battery | 5 | * | raises AppError
+fuel | 'alert' | * | raises AppError
 fuel | 'analog-read' | * | raises AppError
 fuel | 'analog-read-write' | * | raises AppError
 fuel | 'battstack' | * | raises AppError
@@ -171,6 +174,7 @@ fuel | 'valve' | bacnet | range=(0, 1000) infrastructure=fuel analog-read=[] ana
 fuel | 'valve' | iec60870-5-104 | range=(0, 1000) infrastructure=fuel analog-read=[] analog-read-write=[] binary-read=['open'] binary-read-write=['open'] registers=binary-input:1 open; binary-output:2 open
 fuel | 'water' | * | raises AppError
 fuel | 5 | * | raises AppError
+generic | 'alert' | * | raises AppError
 generic | 'analog-read' | dnp3 | range=(-32767.0, 32767.0) infrastructure=generic analog-read=['value'] analog-read-write=[] binary-read=[] binary-read-write=[] registers=analog-input:0 value
 generic | 'analog-read' | dnp3-serial | range=(-32767.0, 32767.0) infrastructure=generic analog-read=['value'] analog-read-write=[] binary-read=[] binary-read-write=[] registers=analog-input:0 value
 generic | 'analog-read' | modbus | range=(-32767.0, 32767.0) infrastructure=generic analog-read=['value'] analog-read-write=[] binary-read=[] binary-read-write=[] registers=input-register:30000 value
@@ -222,6 +226,7 @@ generic | 'transformer' | * | raises AppError
 generic | 'valve' | * | raises AppError
 generic | 'water' | * | raises AppError
 generic | 5 | * | raises AppError
+hvac | 'alert' | * | raises AppError
 hvac | 'analog-read' | * | raises AppError
 hvac | 'analog-read-write' | * | raises AppError
 hvac | 'battstack' | * | raises AppError
@@ -278,6 +283,7 @@ hvac | 'transformer' | * | raises AppError
 hvac | 'valve' | * | raises AppError
 hvac | 'water' | * | raises AppError
 hvac | 5 | * | raises AppError
+opalrt | 'alert' | * | raises AppError
 opalrt | 'analog-read' | dnp3 | range=(-32767.0, 32767.0) infrastructure=opalrt analog-read=['value'] analog-read-write=[] binary-read=[] binary-read-write=[] registers=analog-input:0 value
 opalrt | 'analog-read' | dnp3-serial | range=(-32767.0, 32767.0) infrastructure=opalrt analog-read=['value'] analog-read-write=[] binary-read=[] binary-read-write=[] registers=analog-input:0 value
 opalrt | 'analog-read' | modbus | range=(-32767.0, 32767.0) infrastructure=opalrt analog-read=['value'] analog-read-write=[] binary-read=[] binary-read-write=[] registers=input-register:30000 value
@@ -329,6 +335,7 @@ opalrt | 'transformer' | * | raises AppError
 opalrt | 'valve' | * | raises AppError
 opalrt | 'water' | * | raises AppError
 opalrt | 5 | * | raises AppError
+power-distribution | 'alert' | * | raises AppError
 power-distribution | 'analog-read' | * | raises AppError
 power-distribution | 'analog-read-write' | * | raises AppError
 power-distribution | 'battstack' | * | raises AppError
@@ -395,6 +402,12 @@ power-distribution | 'transformer' | iec60870-5-104 | range=(-600, 1800) infrast
 power-distribution | 'valve' | * | raises AppError
 power-distribution | 'water' | * | raises AppError
 power-distribution | 5 | * | raises AppError
+power-transmission | 'alert' | dnp3 | range=(-600, 1800) infrastructure=power-transmission analog-read=[] analog-read-write=[] binary-read=['active'] binary-read-write=[] registers=binary-input:0 active
+power-transmission | 'alert' | dnp3-serial | range=(-600, 1800) infrastructure=power-transmission analog-read=[] analog-read-write=[] binary-read=['active'] binary-read-write=[] registers=binary-input:0 active
+power-transmission | 'alert' | modbus | range=(-600, 1800) infrastructure=power-transmission analog-read=[] analog-read-write=[] binary-read=['active'] binary-read-write=[] registers=discrete-input:10000 active
+power-transmission | 'alert' | modbus-serial | range=(-600, 1800) infrastructure=power-transmission analog-read=[] analog-read-write=[] binary-read=['active'] binary-read-write=[] registers=discrete-input:10000 active
+power-transmission | 'alert' | bacnet | range=(-600, 1800) infrastructure=power-transmission analog-read=[] analog-read-write=[] binary-read=['active'] binary-read-write=[] registers=binary-input:0 active
+power-transmission | 'alert' | iec60870-5-104 | range=(-600, 1800) infrastructure=power-transmission analog-read=[] analog-read-write=[] binary-read=['active'] binary-read-write=[] registers=binary-input:1 active
 power-transmission | 'analog-read' | * | raises AppError
 power-transmission | 'analog-read-write' | * | raises AppError
 power-transmission | 'battstack' | * | raises AppError
@@ -456,6 +469,7 @@ power-transmission | 'transformer' | * | raises AppError
 power-transmission | 'valve' | * | raises AppError
 power-transmission | 'water' | * | raises AppError
 power-transmission | 5 | * | raises AppError
+rtds | 'alert' | * | raises AppError
 rtds | 'analog-read' | dnp3 | range=(-32767.0, 32767.0) infrastructure=rtds analog-read=['real', 'angle'] analog-read-write=[] binary-read=[] binary-read-write=[] registers=analog-input:0 real; analog-input:1 angle
 rtds | 'analog-read' | dnp3-serial | range=(-32767.0, 32767.0) infrastructure=rtds analog-read=['real', 'angle'] analog-read-write=[] binary-read=[] binary-read-write=[] registers=analog-input:0 real; analog-input:1 angle
 rtds | 'analog-read' | modbus | range=(-32767.0, 32767.0) infrastructure=rtds analog-read=['real', 'angle'] analog-read-write=[] binary-read=[] binary-read-write=[] registers=input-register:30000 real; input-register:30001 angle
@@ -502,6 +516,7 @@ rtds | 'transformer' | * | raises AppError
 rtds | 'valve' | * | raises AppError
 rtds | 'water' | * | raises AppError
 rtds | 5 | * | raises AppError
+waterway | 'alert' | * | raises AppError
 waterway | 'analog-read' | * | raises AppError
 waterway | 'analog-read-write' | * | raises AppError
 waterway | 'battstack' | * | raises AppError

@@ -442,3 +442,10 @@ class TestSimulator:
     def test_parse_returns_none_for_an_unknown_name(self):
         assert Simulator.parse("nope") is None
         assert Simulator.parse("") is None
+
+
+def test_alert_device_type_is_valid(scenario):
+    def mutate(e):
+        host(e, "rtu-1").metadata.dnp3.append({"type": "alert", "name": "bus-alert"})
+
+    assert not [p for p in problems_for(scenario(mutate)) if "alert" in p.message]

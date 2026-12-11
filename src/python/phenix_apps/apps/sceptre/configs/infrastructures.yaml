@@ -39,6 +39,10 @@ power-transmission:
       binary-read-write: [active]
     inverter:
       analog-read-write: [1, 103, 120, 123]
+    # A provider status flag with no physical device behind it, such as
+    # PyPower's bus-alert (true when the power flow solve fails). Read only.
+    alert:
+      binary-read: [active]
 power-distribution:
   range: [-600, 1800]
   devices:

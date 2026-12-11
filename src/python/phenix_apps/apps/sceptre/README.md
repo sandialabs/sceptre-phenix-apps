@@ -167,6 +167,9 @@ expose — a power-transmission `bus` publishes seven analog-read fields, a
 `shunt` one — and `create_device` turns a metadata entry into that device's
 registers. A bad type is rejected there, and reported by validation first.
 
+The `alert` type is one read-only `active` flag. Use it for a provider status
+flag with no device behind it, such as PyPower's `bus-alert`.
+
 ```yaml
 power-transmission:
   range: [-600, 1800]
