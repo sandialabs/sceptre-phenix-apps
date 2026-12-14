@@ -170,7 +170,9 @@ spec:
           # to listen on or it can be an interface name:port to listen on,
           # in which case the IP is pulled from the topology file. For
           # either, if no port is specified, the default port for the
-          # protocol will be used.
+          # protocol will be used. Instead of `interface`, the map can hold
+          # a `serial` block to serve the protocol on a serial port; see
+          # "Serial links" below.
 
           modbus:
           # Will default to listening on port 502 of the IP configured for
@@ -198,6 +200,47 @@ spec:
                 tag: foo.bar
                 value: 0
 ```
+# Serial links
+
+OT-sim does not create serial ports. Configure serial interfaces on both VMs
+using the phēnix core `serial` app before starting OT-sim.
+
+Set `serial` instead of `interface` in the server's `dnp3` or `modbus` metadata.
+Polling FEPs and field clients use the same serial settings; an FEP's
+downstream server remains on TCP unless configured separately. Match the device
+and line settings to the serial interfaces.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `device` | required | Serial device the server opens, e.g. `/dev/ttyS1` |
+| `client-device` | `device` | Serial device a client polling this host opens on its own VM |
+| `baud-rate` | `115200` | Positive integer |
+| `data-bits` | `8` | `5`, `6`, `7` or `8` |
+| `stop-bits` | `1` | `1` or `2` |
+| `parity` | `none` | `none`, `even` or `odd` |
+
+## Serial example
+
+An IED and RTU using `/dev/ttySER0` at 9600 baud:
+
+```yaml
+hosts:
+- hostname: ied
+  metadata:
+    type: fd-server
+    dnp3:
+      serial:
+        device: /dev/ttySER0
+        baud-rate: 9600
+      devices:
+      - name: brkr-1
+        type: breaker
+- hostname: rtu
+  metadata:
+    type: fep
+    upstream: [ied]
+```
+
 # Node-RED
 [Node-RED](https://www.node-red.dev/) is a coding software that is
 used for creating flows of data between systems.

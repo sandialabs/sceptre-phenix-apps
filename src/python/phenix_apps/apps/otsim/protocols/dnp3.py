@@ -1,6 +1,9 @@
 import lxml.etree as ET
 
-from phenix_apps.apps.otsim.protocols.protocol import Protocol, resolve_endpoint
+from phenix_apps.apps.otsim.protocols.protocol import Protocol, add_transport
+
+# opendnp3 parses stop bits by name
+STOP_BITS = {1: "One", 2: "Two"}
 
 # register type -> DNP3 point kind (analog/binary input/output)
 POINT_KINDS = {
@@ -39,10 +42,7 @@ class DNP3(Protocol):
         self.mode = mode
 
         self.root = ET.Element("dnp3", {"name": name, "mode": mode})
-        endpoint = ET.SubElement(self.root, "endpoint")
-
-        ip, port = resolve_endpoint(node, "dnp3", 20000)
-        endpoint.text = f"{ip}:{port}"
+        add_transport(self.root, mode, node, "dnp3", 20000, STOP_BITS.__getitem__)
 
     def init_master_xml(self, scan_rate=None, name="dnp3-master"):
         self.master = ET.SubElement(self.root, "master", {"name": name})

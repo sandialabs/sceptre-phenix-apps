@@ -15,7 +15,7 @@ from box import Box
 
 from phenix_apps.apps.otsim.device import FEP, FieldDeviceServer
 from phenix_apps.apps.otsim.protocols.dnp3 import assign_addresses
-from phenix_apps.apps.otsim.protocols.protocol import resolve_endpoint
+from phenix_apps.apps.otsim.protocols.protocol import resolve_endpoint, resolve_serial
 
 OUTSTATION_TYPES = ("fd-server", "fep")
 DNP3_PORT = 20000
@@ -156,7 +156,14 @@ class Outstations:
         ]
 
     def endpoint(self, hostname: str) -> tuple[str, int]:
-        """The `(ip, port)` the host's DNP3 outstation listens on."""
+        """The `(ip, port)` the host's DNP3 outstation listens on.
+
+        Raises `ValueError` when the outstation is on a serial port."""
         if hostname not in self._nodes:
             raise ValueError(f"'{hostname}' is not an ot-sim host")
+        if resolve_serial(self._nodes[hostname], "dnp3") is not None:
+            raise ValueError(
+                f"ot-sim host '{hostname}' serves DNP3 on a serial port "
+                "(dnp3.serial), not a TCP endpoint"
+            )
         return resolve_endpoint(self._nodes[hostname], "dnp3", DNP3_PORT)
