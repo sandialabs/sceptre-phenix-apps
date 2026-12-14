@@ -236,7 +236,6 @@ module = [
     "phenix_apps.apps.scorch.iperf.iperf",
     "phenix_apps.apps.scorch.mm.mm",
     "phenix_apps.apps.scorch.opcexport.opcexport",
-    "phenix_apps.apps.scorch.opcexport.scada_to_elastic",
     "phenix_apps.apps.scorch.rtds.rtds",
     "phenix_apps.apps.scorch.vmstats.vmstats",
     "phenix_apps.common.utils",

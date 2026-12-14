@@ -72,7 +72,7 @@ INDEX_TYPE_MAPPING = {
     }
 }
 
-INDEX_CACHE = set()  # type: Set[str]
+INDEX_CACHE: set[str] = set()
 
 
 async def index_exists(es_obj: AsyncElasticsearch, index: str) -> bool:
