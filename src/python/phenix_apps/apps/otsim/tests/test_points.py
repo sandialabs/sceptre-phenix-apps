@@ -448,3 +448,21 @@ def test_endpoint_uses_the_dnp3_interface_setting():
     )
     assert rtus.endpoint("rtu") == ("10.0.0.2", 20001)
     assert rtus.endpoint("ied") == ("10.0.0.2", 20000)
+
+
+def test_serial_outstation_has_no_tcp_endpoint():
+    rtus = scenario(
+        [
+            ("rtu", {"type": "fep", "upstream": ["ied"]}),
+            (
+                "ied",
+                {
+                    "type": "fd-server",
+                    "dnp3": {"serial": {"device": "/dev/ttyS0"}, "devices": []},
+                },
+            ),
+        ]
+    )
+    assert rtus.endpoint("rtu")[1] == 20000
+    with pytest.raises(ValueError, match="'ied' serves DNP3 on a serial port"):
+        rtus.endpoint("ied")

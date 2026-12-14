@@ -1,5 +1,7 @@
 """Tests for the DNP3 master config FEPs and field device clients generate."""
 
+from pathlib import Path
+
 import pytest
 from box import Box
 
@@ -11,6 +13,9 @@ from phenix_apps.apps.otsim.device import (
     FieldDeviceClient,
     FieldDeviceServer,
 )
+from phenix_apps.apps.otsim.protocols.protocol import SerialSettings
+from phenix_apps.common.metadata import validate_metadata
+from phenix_apps.testing.readme import readme_yaml
 
 
 def node(hostname, metadata, address):
@@ -133,3 +138,134 @@ def test_fep_behind_fep_polls_what_the_upstream_fep_serves():
 def test_fep_downstream_picks_from_the_shared_protocol_list(downstream, expected):
     fep = FEP(node("fep-1", {"downstream": downstream}, "10.0.0.2"))
     assert fep.downstream() == expected
+
+
+SERIAL_IED = {
+    "dnp3": {
+        "serial": {
+            "device": "/dev/ttySER0",
+            "client-device": "/dev/ttySER1",
+            "baud-rate": 9600,
+            "parity": "even",
+        },
+        "devices": [{"type": "breaker", "name": "brkr-1"}],
+    }
+}
+
+
+def serial_chain(ied_md):
+    """A field device with `ied_md` polled by a FEP; returns both configs."""
+
+    ied = FieldDeviceServer(node("ied-1", ied_md, "10.0.0.1"))
+    ied.process({})
+    known = {"ied-1": ied}
+    fep = FEP(node("rtu-1", {"upstream": ["ied-1"]}, "10.0.0.2"))
+    fep.process(known)
+
+    roots = []
+    for device, args in ((ied, ()), (fep, (known,))):
+        config = Config()
+        config.init_xml_root()
+        device.configure(config, *args)
+        roots.append(config.root)
+    return roots
+
+
+def serial_settings(elem):
+    return {child.tag: child.text for child in elem.find("serial")}
+
+
+def test_serial_dnp3_server_and_the_fep_polling_it_share_the_line():
+    ied, fep = serial_chain(SERIAL_IED)
+    line = {
+        "baud-rate": "9600",
+        "data-bits": "8",
+        "stop-bits": "One",
+        "parity": "Even",
+    }
+
+    server = ied.find("dnp3[@mode='server']")
+    assert server.find("endpoint") is None
+    assert serial_settings(server) == {"device": "/dev/ttySER0", **line}
+
+    client = fep.find("dnp3[@mode='client']")
+    assert client.find("endpoint") is None
+    assert serial_settings(client) == {"device": "/dev/ttySER1", **line}
+    assert client.find("master/input") is not None
+
+    # the FEP's own downstream outstation stays on TCP
+    assert fep.findtext("dnp3[@mode='server']/endpoint") == "10.0.0.2:20000"
+
+
+def test_serial_modbus_client_defaults_to_the_server_device():
+    _, fep = serial_chain(
+        {
+            "modbus": {
+                "serial": {"device": "/dev/ttyS1", "stop-bits": 2},
+                "devices": [{"type": "breaker", "name": "brkr-1"}],
+            }
+        }
+    )
+
+    assert serial_settings(fep.find("modbus[@mode='client']")) == {
+        "device": "/dev/ttyS1",
+        "baud-rate": "115200",
+        "data-bits": "8",
+        "stop-bits": "2",
+        "parity": "None",
+    }
+
+
+@pytest.mark.parametrize(
+    ("dnp3", "error"),
+    [
+        (
+            {"interface": "IF0", "serial": {"device": "/dev/ttyS0"}},
+            "sets both dnp3.interface and dnp3.serial",
+        ),
+        ({"serial": {"baud-rate": 9600}}, "\n  device: Field required"),
+        (
+            {"serial": {"device": "/dev/ttyS0", "baud-rate": "9600"}},
+            "baud-rate: Input should be a valid integer",
+        ),
+        ({"serial": {"device": "/dev/tty S0"}}, "device: String should match"),
+        (
+            {"serial": {"device": "/dev/ttyS0", "parity": "mark"}},
+            "parity: Input should be 'none', 'even' or 'odd'",
+        ),
+    ],
+)
+def test_invalid_serial_settings_name_the_host_and_field(dnp3, error):
+    md = {"dnp3": {**dnp3, "devices": [{"type": "breaker", "name": "brkr-1"}]}}
+
+    with pytest.raises(ValueError, match="ied-1") as ex:
+        serial_chain(md)
+    assert error in str(ex.value)
+
+
+def test_serial_typo_hint_names_the_metadata_key():
+    _, warnings = validate_metadata(
+        SerialSettings, {"device": "/dev/ttyS0", "baudrate": 9600}, "ied-1"
+    )
+
+    assert warnings == [
+        "baudrate: unknown key, ignored. Fix: remove it (did you mean 'baud-rate'?)"
+    ]
+
+
+def test_readme_serial_example():
+    (example,) = readme_yaml(Path(__file__).parents[1] / "README.md", "Serial example")
+    ied_md, rtu_md = (host["metadata"] for host in example["hosts"])
+    ied = FieldDeviceServer(node("ied", ied_md, "10.0.0.1"))
+    ied.process({})
+    known = {"ied": ied}
+    rtu = FEP(node("rtu", rtu_md, "10.0.0.2"))
+    rtu.process(known)
+    config = Config()
+    config.init_xml_root()
+    rtu.configure(config, known)
+
+    client = config.root.find("dnp3[@mode='client']")
+    assert serial_settings(client)["device"] == "/dev/ttySER0"
+    assert serial_settings(client)["baud-rate"] == "9600"
+    assert config.root.findtext("dnp3[@mode='server']/endpoint") == "10.0.0.2:20000"

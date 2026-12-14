@@ -67,7 +67,9 @@ def _unknown_keys(model: BaseModel, path: str = "") -> list[str]:
     prefix = f"{path}." if path else ""
     found = []
     if isinstance(model, MetadataBlock):
-        known = list(type(model).model_fields)
+        known = [
+            field.alias or name for name, field in type(model).model_fields.items()
+        ]
         for key in model.model_extra or {}:
             close = difflib.get_close_matches(key, known, n=1, cutoff=0.6)
             hint = (
