@@ -49,7 +49,7 @@ class Infrastructure:
         device_name: str,
         protocol: str,
         addresses: dict[str, int] | None = None,
-        **kwargs: list[str | int],
+        **kwargs: list[str],
     ) -> Device:
         """Build one device. AppError if the type is not in the table.
 

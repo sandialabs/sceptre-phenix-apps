@@ -14,7 +14,7 @@ class Device:
         device_type: str,
         device_name: str,
         protocol: str,
-        fields: dict[str, list[str | int]],
+        fields: dict[str, list[str]],
         range_: tuple[float, float],
         infrastructure: str,
         addresses: dict[str, int] | None = None,
@@ -25,7 +25,7 @@ class Device:
         self.fields = fields
         self.range = range_
         self.infrastructure = infrastructure
-        self.registers = []
+        self.registers: list[Register] = []
         # Register numbering state. A FieldDeviceConfig passes one shared dict
         # so numbering runs across all its devices; standalone construction
         # (tests) gets a fresh one.

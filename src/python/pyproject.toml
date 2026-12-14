@@ -221,7 +221,6 @@ module = [
     "phenix_apps.apps.scale.registry",
     "phenix_apps.apps.sceptre.app",
     "phenix_apps.apps.sceptre.configs.configs",
-    "phenix_apps.apps.sceptre.configs.registers",
     "phenix_apps.apps.sceptre.configure",
     "phenix_apps.apps.sceptre.field_devices",
     "phenix_apps.apps.sceptre.prestart",
