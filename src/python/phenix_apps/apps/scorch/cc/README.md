@@ -63,7 +63,9 @@ A VM-level command:
     commands and responses. **WARNING**: THIS WILL INTERFERE WITH OPERATION OF
     MANY COMPONENTS! Reset should only be used at the start or end of a run or a
     loop (use with special care in loops!).
-  - `exec`: execute a command (`cc exec`), against the optional `filter`.
+  - `exec`: execute a command (`cc exec`), against the optional `filter`. The
+    `filter` is for this command alone. Without one, the command goes to every
+    connected VM, whatever filter an earlier command set.
 - VM-level command types
   - `exec`: execute a command (`cc exec`) on the VM.
   - `background`: execute a command in the background (the component continues).

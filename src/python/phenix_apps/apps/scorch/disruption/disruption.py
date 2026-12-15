@@ -451,10 +451,12 @@ class Disruption(ComponentBase):
                 os_type=self.dos.attacker.os_type,
             )
 
-            # reset attacker interfaces (the filter is still the attacker)
-            for iface in self._attacker_extra_interfaces():
-                logger.info(f"bringing up interface {iface} on {a_host}")
-                self.mm.cc_exec_once(self._attacker_iface_cmd(iface, up=True))
+            # reset attacker interfaces: mm_delete_file left no filter set, so
+            # name the attacker again or the command reaches every VM
+            with utils.mm_cc_with_filter(self.mm, f"name={a_host}") as cc:
+                for iface in self._attacker_extra_interfaces():
+                    logger.info(f"bringing up interface {iface} on {a_host}")
+                    cc.cc_exec_once(self._attacker_iface_cmd(iface, up=True))
 
             sleep(1.0)
             self.mm.clear_cc_filter()

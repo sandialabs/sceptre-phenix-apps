@@ -1,5 +1,5 @@
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -309,6 +309,68 @@ def test_vm_not_in_topology_is_skipped(monkeypatch, tmp_path):
     comp.start()
 
     send.assert_not_called()
+
+
+def cc_calls(mm):
+    """The calls on a mocked minimega that set, clear or use a cc filter."""
+    names = (
+        "cc_with_filter",
+        "cc_filter",
+        "clear_cc_filter",
+        "cc_exec",
+        "cc_exec_once",
+    )
+    return [c for c in mm.mock_calls if c[0].split(".")[-1] in names]
+
+
+@pytest.mark.parametrize(
+    ("cmd", "sent"),
+    [
+        ({"args": "uptime"}, call.cc_exec_once("uptime")),
+        ({"args": "uptime", "once": False}, call.cc_exec("uptime")),
+    ],
+)
+@pytest.mark.parametrize(
+    ("stage_filter", "pairs"),
+    [(None, ("all",)), ("os=linux  role=web", ("os=linux", "role=web"))],
+)
+def test_stage_exec_names_its_filter(tmp_path, cmd, sent, stage_filter, pairs):
+    md = {"type": "exec", **cmd}
+    if stage_filter:
+        md["filter"] = stage_filter
+    comp = component({"start": [md]}, tmp_path)
+    comp.mm.has_cc_with_filter.return_value = True
+
+    comp.start()
+
+    # no filter is set or cleared: the command names its own
+    named = getattr(call.cc_with_filter(), sent[0])(*sent[1])
+    assert cc_calls(comp.mm) == [call.cc_with_filter(*pairs), named]
+
+
+def test_stage_exec_sets_its_filter_on_an_older_minimega(tmp_path):
+    # a MagicMock minimega does not answer True to has_cc_with_filter
+    comp = component(
+        {
+            "start": [
+                {"type": "exec", "args": "one", "filter": "os=linux"},
+                {"type": "exec", "args": "every"},
+            ]
+        },
+        tmp_path,
+    )
+
+    comp.start()
+
+    assert cc_calls(comp.mm) == [
+        call.cc_filter("os=linux"),
+        call.cc_exec_once("one"),
+        call.clear_cc_filter(),
+        # A command without a filter is for every VM: the filter that an
+        # earlier command or another program left set is cleared first.
+        call.clear_cc_filter(),
+        call.cc_exec_once("every"),
+    ]
 
 
 def test_stage_reset_calls_reset_cc(monkeypatch, tmp_path):
