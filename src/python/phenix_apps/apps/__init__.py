@@ -16,6 +16,7 @@ class AppBase(ExperimentBase):
     valid_stages: ClassVar[tuple[str, ...]] = (
         "configure",
         "pre-start",
+        "post-launch",
         "post-start",
         "running",
         "cleanup",
@@ -62,7 +63,8 @@ class AppBase(ExperimentBase):
     def main(cls, name: str):
         parser = argparse.ArgumentParser(description=f"phenix user app: {name}")
         parser.add_argument(
-            "stage", choices=cls.valid_stages, help="Lifecycle stage to execute"
+            "stage",
+            help=f"Lifecycle stage to execute: {', '.join(cls.valid_stages)}",
         )
         parser.add_argument("--dry-run", action="store_true", help="Perform a dry run")
 
@@ -93,13 +95,24 @@ class AppBase(ExperimentBase):
         stages_dict = {
             "configure": self.configure,
             "pre-start": self.pre_start,
+            "post-launch": self.post_launch,
             "post-start": self.post_start,
             "running": self.running,
             "cleanup": self.cleanup,
         }
 
+        # phenix runs every stage of every app, so a stage added to phenix later
+        # passes through an app that does not know it
+        stage = stages_dict.get(self.stage)
+        if stage is None:
+            logger.warning(
+                f"Unknown stage '{self.stage}' for app '{self.name}', "
+                "returning the experiment unchanged"
+            )
+            return
+
         try:
-            stages_dict[self.stage]()
+            stage()
         except Exception:
             logger.exception(
                 f"Error executing stage '{self.stage}' for app '{self.name}'"
@@ -392,6 +405,9 @@ class AppBase(ExperimentBase):
         pass
 
     def pre_start(self) -> None:
+        pass
+
+    def post_launch(self) -> None:
         pass
 
     def post_start(self) -> None:
