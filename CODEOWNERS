@@ -47,6 +47,7 @@
 /src/python/phenix_apps/__init__.py         @glattercj @activeshadow @GhostofGoes
 # AppBase, the base class of every Python app.
 /src/python/phenix_apps/apps/__init__.py    @activeshadow @GhostofGoes @glattercj
+/src/python/phenix_apps/apps/tests/       @glattercj
 /src/python/phenix_apps/common/             @nblair2 @GhostofGoes @activeshadow @glattercj
 /src/python/phenix_apps/common/error.py     @activeshadow @GhostofGoes
 /src/python/phenix_apps/common/metadata.py  @GhostofGoes @nblair2

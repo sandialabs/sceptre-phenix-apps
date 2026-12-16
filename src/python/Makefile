@@ -67,8 +67,8 @@ dry-run:
 	STAGE=$(STAGE); \
 	INPUT=$(INPUT); \
 	case "$$STAGE" in \
-		configure|pre-start|post-start|running|cleanup) ;; \
-		*) echo "Error: Invalid stage '$$STAGE'. Valid stages are: configure, pre-start, post-start, running, cleanup"; exit 1 ;; \
+		configure|pre-start|post-launch|post-start|running|cleanup) ;; \
+		*) echo "Error: Invalid stage '$$STAGE'. Valid stages are: configure, pre-start, post-launch, post-start, running, cleanup"; exit 1 ;; \
 	esac; \
 	if [ ! -f "$$INPUT" ]; then \
 		echo "Error: Input file '$$INPUT' not found."; \

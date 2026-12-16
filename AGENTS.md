@@ -53,7 +53,9 @@ and cross-link the pull requests.
 Every production app, in either language, must:
 
 1. Accept exactly one lifecycle stage as the first positional argument:
-   `configure`, `pre-start`, `post-start`, `running`, or `cleanup`.
+   `configure`, `pre-start`, `post-launch`, `post-start`, `running`, or
+   `cleanup`. `AppBase` passes the experiment through unchanged, with a
+   warning, for a stage it does not know.
 2. Read the experiment document from stdin.
 3. Write the updated experiment as valid JSON to stdout, and nothing else.
    Progress, diagnostics, and debug output on stdout corrupt the stream.
