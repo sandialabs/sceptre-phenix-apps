@@ -760,8 +760,7 @@ func cleanup(log *slog.Logger, exp *types.Experiment, dryrun bool) error {
 
 	err = exp.Status.ParseAppStatus("mirror", &status)
 	if err != nil {
-		//nolint:nilerr // No mirror app status (post-start never finished), so nothing to clean up.
-		return nil
+		return fmt.Errorf("decoding app status: %w", err)
 	}
 
 	for _, cfg := range status.Mirrors {
