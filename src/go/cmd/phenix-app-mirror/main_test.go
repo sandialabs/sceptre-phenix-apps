@@ -9,6 +9,7 @@ import (
 
 	"phenix-apps/util"
 	"phenix/types"
+	"phenix/util/mm"
 )
 
 func TestFilterVMs(t *testing.T) {
@@ -149,4 +150,44 @@ func testExperiment(t *testing.T, appStatus string) *types.Experiment {
 	require.NoError(t, err)
 
 	return exp
+}
+
+// fakeMM answers the mirror lookup with stale and records the shell commands.
+type fakeMM struct {
+	mm.MM
+
+	stale string
+	cmds  []string
+}
+
+func (f *fakeMM) MeshShellResponse(_, cmd string) (string, error) {
+	f.cmds = append(f.cmds, cmd)
+
+	return f.stale, nil
+}
+
+func (f *fakeMM) MeshShell(_, cmd string) error {
+	f.cmds = append(f.cmds, cmd)
+
+	return nil
+}
+
+//nolint:paralleltest // replaces the package-wide mm.DefaultMM
+func TestClearMirrorRemovesWhatAKilledStartLeft(t *testing.T) {
+	fake := &fakeMM{stale: "6b1d6d52-6f0e-4c2c-9d4f-0d3c4e5f6a7b"} //nolint:exhaustruct // MM unused
+	orig := mm.DefaultMM
+	mm.DefaultMM = fake //nolint:reassign // DefaultMM is how phenix swaps minimega out
+
+	t.Cleanup(func() { mm.DefaultMM = orig }) //nolint:reassign // restores the swap above
+
+	name := mirrorName("exp", "monitor")
+	require.Len(t, name, mirrorNameLength)
+	require.Equal(t, name, mirrorName("exp", "monitor"))
+
+	require.NoError(t, clearMirror(slog.Default(), "phenix", name, "node1"))
+	assert.Equal(t, []string{
+		"ovs-vsctl --bare --columns=_uuid find mirror name=" + name,
+		"ovs-vsctl remove bridge phenix mirrors 6b1d6d52-6f0e-4c2c-9d4f-0d3c4e5f6a7b",
+		"ovs-vsctl --if-exists del-port phenix " + name,
+	}, fake.cmds)
 }

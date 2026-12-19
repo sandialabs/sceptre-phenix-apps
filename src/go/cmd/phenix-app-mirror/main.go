@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -468,10 +470,7 @@ func setupMirrors(
 			continue
 		}
 
-		// Limit name to 15 characters since it will be used for an OVS port name
-		// (limited to 15 characters by Linux since it will be used as an interface
-		// name).
-		name := util.RandomString(mirrorNameLength)
+		name := mirrorName(exp.Metadata.Name, host.Hostname())
 
 		cfg := MirrorConfig{MirrorName: name, MirrorBridge: amd.MirrorBridge, IP: targetIP.String()}
 		status.Mirrors[host.Hostname()] = cfg
@@ -493,6 +492,41 @@ func setupMirrors(
 				return err
 			}
 		}
+	}
+
+	return nil
+}
+
+// mirrorName names the GRE port and mirror of a target host. It is the same on
+// every start, so a start can find what an earlier one left behind without its
+// status, and at most 15 characters, the Linux limit for an interface name.
+func mirrorName(exp, host string) string {
+	sum := sha256.Sum256([]byte(exp + "/" + host))
+
+	return hex.EncodeToString(sum[:])[:mirrorNameLength]
+}
+
+// clearMirror removes the port and mirrors named name from bridge on host. A
+// start that was killed in post-start never records them in its status, and the
+// stale port makes the next add-port fail.
+func clearMirror(log *slog.Logger, bridge, name, host string) error {
+	ids, err := mm.MeshShellResponse(host, "ovs-vsctl --bare --columns=_uuid find mirror name="+name)
+	if err != nil {
+		return fmt.Errorf("finding mirror %s on cluster host %s: %w", name, host, err)
+	}
+
+	for id := range strings.FieldsSeq(ids) {
+		log.Info("removing stale mirror", "mirror", name, "host", host)
+
+		err = mm.MeshShell(host, fmt.Sprintf("ovs-vsctl remove bridge %s mirrors %s", bridge, id))
+		if err != nil {
+			return fmt.Errorf("removing stale mirror %s on cluster host %s: %w", name, host, err)
+		}
+	}
+
+	err = mm.MeshShell(host, fmt.Sprintf("ovs-vsctl --if-exists del-port %s %s", bridge, name))
+	if err != nil {
+		return fmt.Errorf("removing stale port %s on cluster host %s: %w", name, host, err)
 	}
 
 	return nil
@@ -521,6 +555,13 @@ func setupTunnelAndMirror(
 	clusterVMs []string,
 	dryrun bool,
 ) error {
+	if !dryrun {
+		err := clearMirror(log, amd.MirrorBridge, name, clusterHost)
+		if err != nil {
+			return err
+		}
+	}
+
 	err := createTunnel(log, amd, name, targetIP, host.Hostname(), clusterHost, dryrun)
 	if err != nil {
 		return err
