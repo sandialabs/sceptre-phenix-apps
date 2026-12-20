@@ -23,7 +23,9 @@ type MirrorAppMetadataV1 struct {
 	MirrorBridge string `mapstructure:"mirrorBridge"`
 	MirrorVLAN   string `mapstructure:"mirrorVLAN"`
 	TapName      string `mapstructure:"tapName"`
-	ERSPAN       struct {
+	// Leaves the mirror target free to send anything on the mirror VLAN.
+	SkipTargetIsolation bool `mapstructure:"skipTargetIsolation"`
+	ERSPAN              struct {
 		Enabled    bool `mapstructure:"enabled"`
 		Version    int  `mapstructure:"version"`
 		Index      int  `mapstructure:"index"`

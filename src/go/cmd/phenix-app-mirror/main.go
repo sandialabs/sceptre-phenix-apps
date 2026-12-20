@@ -1,15 +1,16 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"log/slog"
 	"os"
-	"regexp"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -35,6 +36,10 @@ const (
 	tapNameLength    = 8
 	mirrorNameLength = 15
 	erspanVersion2   = 2
+
+	// Above minimega's own ARP and neighbor discovery flows (priority 32768).
+	targetARPPriority  = 40001
+	targetDropPriority = 40000
 )
 
 func main() {
@@ -492,6 +497,15 @@ func setupMirrors(
 				return err
 			}
 		}
+
+		if amd.SkipTargetIsolation {
+			continue
+		}
+
+		err = isolateTarget(log, exp, amd, host.Hostname(), name, targetIP, dryrun)
+		if err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -508,9 +522,9 @@ func mirrorName(exp, host string) string {
 
 // clearMirror removes the port and mirrors named name from bridge on host. A
 // start that was killed in post-start never records them in its status, and the
-// stale port makes the next add-port fail.
+// stale port makes the next add-port fail. Its target flows go too.
 func clearMirror(log *slog.Logger, bridge, name, host string) error {
-	ids, err := mm.MeshShellResponse(host, "ovs-vsctl --bare --columns=_uuid find mirror name="+name)
+	ids, err := mm.MeshShellRead(context.Background(), host, "ovs-vsctl --bare --columns=_uuid find mirror name="+name)
 	if err != nil {
 		return fmt.Errorf("finding mirror %s on cluster host %s: %w", name, host, err)
 	}
@@ -529,7 +543,89 @@ func clearMirror(log *slog.Logger, bridge, name, host string) error {
 		return fmt.Errorf("removing stale port %s on cluster host %s: %w", name, host, err)
 	}
 
+	err = mm.MeshShell(host, fmt.Sprintf("ovs-ofctl del-flows %s cookie=%s/-1", bridge, mirrorCookie(name)))
+	if err != nil {
+		return fmt.Errorf("removing stale target flows of mirror %s on cluster host %s: %w", name, host, err)
+	}
+
 	return nil
+}
+
+// isolateTarget lets the target's mirror interface send only ARP for its own
+// address. The target only receives GRE, but without these flows its address on
+// the shared mirror VLAN reaches every other target and the cluster host taps.
+// The flows carry the mirror's cookie, so deleting the mirror deletes them.
+func isolateTarget(
+	log *slog.Logger,
+	exp *types.Experiment,
+	amd MirrorAppMetadataV1,
+	target, mirror string,
+	ip netaddr.IP,
+	dryrun bool,
+) error {
+	if dryrun {
+		return nil
+	}
+
+	id, err := mirrorVLANID(exp.Status.VLANs(), amd.MirrorVLAN)
+	if err != nil {
+		return err
+	}
+
+	host := exp.Status.Schedules()[target]
+
+	for _, vm := range mm.GetVMInfo(mm.NS(exp.Metadata.Name), mm.VMName(target)) {
+		for i, network := range vm.Networks {
+			if vlan, ok := mm.VLANID(network); !ok || vlan != id {
+				continue
+			}
+
+			for _, flow := range isolationFlows(mirrorCookie(mirror), vm.Taps[i], vm.MACs[i], ip) {
+				err = mm.MeshShell(host, fmt.Sprintf("ovs-ofctl add-flow %s %s", amd.MirrorBridge, flow))
+				if err != nil {
+					return fmt.Errorf("isolating mirror target %s on cluster host %s: %w", target, host, err)
+				}
+			}
+
+			log.Info("isolated mirror target", "target", target, "tap", vm.Taps[i], "host", host)
+
+			return nil
+		}
+	}
+
+	return fmt.Errorf("no tap found for %s on mirror VLAN %s", target, amd.MirrorVLAN)
+}
+
+// mirrorVLANID returns the ID of the mirror VLAN. minimega takes a number as
+// the VLAN ID itself and gives it no alias.
+func mirrorVLANID(aliases map[string]int, vlan string) (int, error) {
+	if id, ok := aliases[vlan]; ok {
+		return id, nil
+	}
+
+	id, err := strconv.Atoi(vlan)
+	if err != nil {
+		return 0, fmt.Errorf("no VLAN ID for mirror VLAN %s: %w", vlan, err)
+	}
+
+	return id, nil
+}
+
+func isolationFlows(cookie, tap, mac string, ip netaddr.IP) []string {
+	return []string{
+		fmt.Sprintf(
+			"cookie=%s,priority=%d,in_port=%s,dl_src=%s,arp,arp_spa=%s,actions=normal",
+			cookie, targetARPPriority, tap, mac, ip,
+		),
+		fmt.Sprintf("cookie=%s,priority=%d,in_port=%s,actions=drop", cookie, targetDropPriority, tap),
+	}
+}
+
+func mirrorCookie(mirror string) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(mirror)) // a hash.Hash never returns an error
+
+	return fmt.Sprintf("%#x", h.Sum64())
 }
 
 func getTargetIP(node ifaces.NodeSpec, ifaceName string) netaddr.IP {
@@ -778,20 +874,30 @@ func cleanup(log *slog.Logger, exp *types.Experiment, dryrun bool) error {
 
 	app := util.ExtractApp(exp.Spec.Scenario(), "mirror")
 
-	_, err := extractMetadata(app.Metadata(), exp.Spec.DefaultBridge())
+	amd, err := extractMetadata(app.Metadata(), exp.Spec.DefaultBridge())
 	if err != nil {
 		return fmt.Errorf("extracting app metadata: %w", err)
 	}
 
-	// post-start records the status, and it does not run when the experiment
-	// stops first, for example while delayed VMs still wait to start.
+	cluster := cluster(exp)
+
+	// post-start records the status only when it ends. A killed post-start
+	// leaves its ports, mirrors and target flows without one, so clear them by
+	// name. Before post-start has run, there is nothing to find.
 	if exp.Status.AppStatus()["mirror"] == nil {
-		log.Info("no mirror app status in experiment, nothing to clean up")
+		for _, host := range app.Hosts() {
+			name := mirrorName(exp.Metadata.Name, host.Hostname())
+
+			for h := range cluster {
+				err = clearMirror(log, amd.MirrorBridge, name, h)
+				if err != nil {
+					log.Error("clearing mirror from cluster host", "mirror", name, "host", h, "err", err)
+				}
+			}
+		}
 
 		return nil
 	}
-
-	cluster := cluster(exp)
 
 	var status MirrorAppStatus
 
@@ -889,6 +995,22 @@ func deleteMirrorFromHost(log *slog.Logger, mirror, bridge, host string) error {
 			errs,
 			fmt.Errorf(
 				"deleting GRE tunnel %s from bridge %s on cluster host %s: %w",
+				mirror,
+				bridge,
+				host,
+				err,
+			),
+		)
+	}
+
+	cmd = fmt.Sprintf(`ovs-ofctl del-flows %s cookie=%s/-1`, bridge, mirrorCookie(mirror))
+
+	err = mm.MeshShell(host, cmd)
+	if err != nil {
+		errs = multierror.Append(
+			errs,
+			fmt.Errorf(
+				"deleting target flows of mirror %s from bridge %s on cluster host %s: %w",
 				mirror,
 				bridge,
 				host,
@@ -1070,26 +1192,17 @@ func vlanTaps(log *slog.Logger, ns string, vms, vlans []string) []string {
 		vmSet[vm] = struct{}{}
 	}
 
-	vlanAliasRegex := regexp.MustCompile(`(.*) \((\d*)\)`)
-
 	for _, vm := range mm.GetVMInfo(mm.NS(ns)) {
 		if _, ok := vmSet[vm.Name]; !ok {
 			continue
 		}
 
-		for idx, alias := range vm.Networks {
-			// assume by default that `alias` is the actual VLAN ID
-			vlanID := alias
-
-			// check to see if `alias` is indeed a VLAN alias (e.g., EXP_1 (101), EXP_2 (102))
-			if match := vlanAliasRegex.FindStringSubmatch(alias); match != nil {
-				// `match` will be a slice of regex matches (e.g., EXP_1 (101), EXP_1, 101)
-				vlanID = match[2]
-			}
+		for idx, network := range vm.Networks {
+			id, ok := mm.VLANID(network)
 
 			// `vlans` will be a slice of VLAN IDs (e.g., 101, 102)
-			if slices.Contains(vlans, vlanID) {
-				log.Info("adding tap for VM", "tap", vm.Taps[idx], "vlan", vlanID, "vm", vm)
+			if ok && slices.Contains(vlans, strconv.Itoa(id)) {
+				log.Info("adding tap for VM", "tap", vm.Taps[idx], "vlan", id, "vm", vm)
 
 				taps = append(taps, vm.Taps[idx])
 			}

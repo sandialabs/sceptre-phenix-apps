@@ -30,6 +30,7 @@ spec:
 | App metadata field | Default | Meaning |
 | --- | --- | --- |
 | `tapName` | random `<8 chars>-mirror` | Host tap name created on each cluster host for the mirror network. Set it in `v1` metadata when another host-side control needs to know the tap name before `post-start`; it must be a safe Linux interface name of at most 15 characters. |
+| `skipTargetIsolation` | `false` | Set `true` to leave out the two target rules described below, so the target's mirror interface can send anything on the mirror VLAN. |
 
 | Host metadata field | Default | Meaning |
 | --- | --- | --- |
@@ -44,3 +45,13 @@ or firewalls, using the GRE tunnel as the destination port for the mirrored
 traffic, except for the cluster host the `monitor` VM is scheduled on, which
 will instead use the tap of the `IF0` interface for the `monitor` VM as the
 mirror destination.
+
+The target VM only receives mirrored traffic, so post-start also adds two
+OpenFlow rules on the cluster host the target is scheduled on, for its tap on
+the mirror VLAN:
+
+1. Priority 40001: allow ARP from the target's own mirror MAC and address.
+2. Priority 40000: drop everything else the tap sends.
+
+That keeps the targets from reaching each other, or the cluster host taps, over
+the mirror VLAN. Deleting the mirror deletes the rules.
