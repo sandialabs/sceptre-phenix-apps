@@ -76,5 +76,5 @@ func DecodeExperiment(body []byte) (*types.Experiment, error) {
 		return nil, errors.New("invalid experiment status")
 	}
 
-	return &types.Experiment{Metadata: md, Spec: spec, Status: status, Hosts: nil}, nil
+	return &types.Experiment{Metadata: md, Spec: spec, Status: status, Hosts: nil, VMs: nil}, nil
 }
