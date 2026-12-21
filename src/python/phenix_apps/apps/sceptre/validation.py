@@ -54,6 +54,7 @@ PROTOCOL_FIELDS: Final[dict[str, str]] = {
     "dnp3": "dnp3",
     "dnp3-serial": "dnp3_serial",
     "modbus": "modbus",
+    "modbus-serial": "modbus_serial",
     "iec60870-5-104": "iec104",
 }
 
@@ -198,6 +199,7 @@ class FdServerMeta(Meta):
     dnp3: list[Device] | None = None
     dnp3_serial: list[Device] | None = Field(None, alias="dnp3-serial")
     modbus: list[Device] | None = None
+    modbus_serial: list[Device] | None = Field(None, alias="modbus-serial")
     iec104: list[Device] | None = Field(None, alias="iec60870-5-104")
 
     def check(self, host: "Host", ctx: Context) -> None:

@@ -9,14 +9,18 @@ out_count = {}
 for config in server_configs:
     in_count[config.name] = 0
     out_count[config.name] = 0
-protocols = sorted({proto.protocol for x in server_configs for proto in x.protocols})
+# One client block per protocol family. A TCP and a serial server of the same
+# protocol share the block, because each block binds its command port.
+def family(protocol):
+    return protocol.removesuffix('-serial')
+families = sorted({family(proto.protocol) for x in server_configs for proto in x.protocols})
 %>\
-% for protocol in protocols:
-    % if protocol == 'dnp3' or protocol == 'dnp3-serial':
+% for protocol in families:
+    % if protocol == 'dnp3':
             <dnp3-client>
                 <address>1</address>
                 <scan-rate>5</scan-rate>
-    % elif protocol == 'modbus' or protocol == 'modbus-serial':
+    % elif protocol == 'modbus':
             <modbus-client>
     % elif protocol == 'bacnet':
             <bacnet-client>
@@ -28,7 +32,7 @@ protocols = sorted({proto.protocol for x in server_configs for proto in x.protoc
     % endif
     % for config in server_configs:
         % for proto in config.protocols:
-            % if proto.protocol != protocol:
+            % if family(proto.protocol) != protocol:
 <% continue %>
 	    % endif
             % if proto.protocol == 'dnp3':
@@ -80,7 +84,7 @@ else:
             % endfor
             % if proto.protocol == 'dnp3' or proto.protocol == 'dnp3-serial':
                 </dnp3-connection>
-            % elif proto.protocol == 'modbus':
+            % elif proto.protocol == 'modbus' or proto.protocol == 'modbus-serial':
                 </modbus-connection>
             % elif proto.protocol == 'bacnet':
                 </bacnet-connection>
@@ -91,12 +95,12 @@ else:
             % endif
         % endfor
     % endfor
-    % if protocol == 'dnp3' or protocol == 'dnp3-serial':
+    % if protocol == 'dnp3':
                 <command-interface>tcp://${command_endpoint}:1330</command-interface>
             </dnp3-client>
-    % elif protocol == 'modbus' or protocol == 'modbus-serial':
+    % elif protocol == 'modbus':
                 <command-interface>tcp://${command_endpoint}:1331</command-interface>
-            </modbus-tcp-client>
+            </modbus-client>
     % elif protocol == 'bacnet':
                 <command-interface>tcp://${command_endpoint}:1332</command-interface>
             </bacnet-client>

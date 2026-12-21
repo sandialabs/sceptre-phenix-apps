@@ -101,3 +101,20 @@ def test_ferrofire_templates_render():
         "ferrofire run /etc/sceptre/model.yaml --server 'tcp://10.0.0.1:5555'" in start
     )
     assert "pybennu" not in start
+
+
+def test_modbus_serial_block_reaches_the_parser_output():
+    """A modbus-serial block was dropped because the parser did not list it."""
+    parsed = SceptreMetadataParser(
+        Box(
+            {
+                "infrastructure": "power-transmission",
+                "provider": "provider-1",
+                "modbus-serial": [{"type": "shunt", "name": "shunt-1"}],
+            }
+        )
+    )
+
+    assert parsed.devices_by_protocol == {
+        "modbus-serial": [{"type": "shunt", "name": "shunt-1"}]
+    }
