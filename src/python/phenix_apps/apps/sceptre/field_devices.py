@@ -196,6 +196,7 @@ class FieldDevices(PreStartState):
                 "fd_client.mako",
                 fd_directory / "config.xml",
                 server_configs=server_configs,
+                serial_devs=[x.device for x in ifaces if x.type == "serial"],
                 command_endpoint=fd_ip,
                 name=fd_.hostname,
             )

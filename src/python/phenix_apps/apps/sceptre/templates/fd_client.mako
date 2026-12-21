@@ -9,6 +9,14 @@ out_count = {}
 for config in server_configs:
     in_count[config.name] = 0
     out_count[config.name] = 0
+# The client's own serial devices, in order, pair with the servers' serial
+# protocols. A server's serial_dev is its own device, not the client's.
+free_devs = list(serial_devs)
+client_dev = {}
+for config in server_configs:
+    for proto in config.protocols:
+        if 'serial' in proto.protocol and free_devs:
+            client_dev[config.name, proto.protocol] = free_devs.pop(0)
 protocols = sorted({proto.protocol for x in server_configs for proto in x.protocols})
 %>\
 % for protocol in protocols:
@@ -37,7 +45,7 @@ protocols = sorted({proto.protocol for x in server_configs for proto in x.protoc
                     <address>10</address>
             % elif proto.protocol == 'dnp3-serial':
                 <dnp3-connection>
-                    <endpoint>${config.serial_dev}</endpoint>
+                    <endpoint>${client_dev.get((config.name, proto.protocol), '')}</endpoint>
                     <address>${config.ipaddr.split('.')[-1]}</address>
             % elif proto.protocol == 'modbus':
                 <modbus-connection>
@@ -45,7 +53,7 @@ protocols = sorted({proto.protocol for x in server_configs for proto in x.protoc
 		    <unit-id>1</unit-id>
             % elif proto.protocol == 'modbus-serial':
                 <modbus-connection>
-                    <endpoint>${config.serial_dev}</endpoint>
+                    <endpoint>${client_dev.get((config.name, proto.protocol), '')}</endpoint>
             % elif proto.protocol == 'bacnet':
                 <bacnet-connection>
                     <endpoint>udp://${config.ipaddr}:47808</endpoint>
