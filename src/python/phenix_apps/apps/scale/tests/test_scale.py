@@ -6,7 +6,7 @@ import logging
 import os
 import subprocess
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 from box import Box
@@ -58,7 +58,8 @@ def test_plugin_loading_builtin(mocker, mock_app):
     assert plugin == mock_plugin_instance
 
 
-def test_post_start_logic(mocker, mock_app, mock_minimega, tmp_path):
+@pytest.mark.parametrize("with_filter", [False, True])
+def test_post_start_logic(mocker, mock_app, mock_minimega, tmp_path, with_filter):
     """Test post_start logic with mocked minimega and file operations."""
     mocker.patch("phenix_apps.apps.scale.app.logger")
     mocker.patch("phenix_apps.apps.scale.app.Progress")
@@ -66,8 +67,10 @@ def test_post_start_logic(mocker, mock_app, mock_minimega, tmp_path):
     # keep real path semantics so the generated .mm paths stay honest
     mock_utils.safe_join.side_effect = real_utils.safe_join
     mock_utils.validate_hostname.side_effect = real_utils.validate_hostname
+    mock_utils.mm_cc_with_filter.side_effect = real_utils.mm_cc_with_filter
 
     mock_mm_conn = mock_minimega
+    mock_mm_conn.has_cc_with_filter.return_value = with_filter
 
     app = mock_app
     (tmp_path / "images").mkdir(exist_ok=True)
@@ -91,10 +94,33 @@ def test_post_start_logic(mocker, mock_app, mock_minimega, tmp_path):
 
     app.post_start()
 
-    assert mock_mm_conn.cc_filter.call_count == 2
-    assert mock_mm_conn.cc_send.call_count == 2
-    mock_mm_conn.cc_filter.assert_any_call(filter="name=node-1")
-    mock_mm_conn.cc_send.assert_any_call(f"{app.files_dir}/node-1.mm")
+    calls = [
+        c
+        for c in mock_mm_conn.mock_calls
+        if c[0].split(".")[-1]
+        in ("cc_with_filter", "cc_filter", "cc_send", "clear_cc_filter")
+    ]
+
+    if with_filter:
+        # each send names its node's filter, and no filter is set or cleared
+        assert calls == [
+            call.cc_with_filter("name=node-1"),
+            call.cc_with_filter().cc_send(f"{app.files_dir}/node-1.mm"),
+            call.cc_with_filter("name=node-2"),
+            call.cc_with_filter().cc_send(f"{app.files_dir}/node-2.mm"),
+        ]
+        return
+
+    # a minimega without cc with-filter: each send has its node's filter set
+    # around it, and no filter is left set
+    assert calls == [
+        call.cc_filter("name=node-1"),
+        call.cc_send(f"{app.files_dir}/node-1.mm"),
+        call.clear_cc_filter(),
+        call.cc_filter("name=node-2"),
+        call.cc_send(f"{app.files_dir}/node-2.mm"),
+        call.clear_cc_filter(),
+    ]
 
 
 def test_discover_plugins(mocker, mock_app):
