@@ -67,6 +67,13 @@ class StageExec(MetadataBlock):
         # the old code did `if filter_:`, so `filter: ""` meant "no filter"
         return None if value == "" else value
 
+    @field_validator("filter")
+    @classmethod
+    def _filter_is_not_blank(cls, value: str | None) -> str | None:
+        if value is not None and utils.cc_filter_is_blank(value):
+            raise ValueError("blank filter; remove it to send to every VM")
+        return value
+
 
 StageCommand = Annotated[StageReset | StageExec, Field(discriminator="type")]
 
@@ -260,13 +267,15 @@ class CC(ComponentBase):
                         raise AssertionError(f"unhandled VM command {cmd!r}")
 
     def _stage_exec(self, cmd: StageExec) -> None:
-        if cmd.filter:
-            self.mm.cc_filter(cmd.filter)
+        # A command without a filter is for every connected VM, whatever cc
+        # filter an earlier command or another program left set.
+        cc_filter = cmd.filter or utils.CC_FILTER_ALL
 
-        if cmd.once:
-            self.mm.cc_exec_once(cmd.args)
-        else:
-            self.mm.cc_exec(cmd.args)
+        with utils.mm_cc_with_filter(self.mm, cc_filter) as cc:
+            if cmd.once:
+                cc.cc_exec_once(cmd.args)
+            else:
+                cc.cc_exec(cmd.args)
 
         logger.info(
             f"command '{_one_line(cmd.args)}' executed with filter '{cmd.filter}' using cc"
