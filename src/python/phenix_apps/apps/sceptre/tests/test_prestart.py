@@ -497,3 +497,64 @@ class TestYamlConfigAnnotations:
             simulators.yaml_config_kwargs(
                 stage, provider, next(iter(Simulator)), tmp_path, "10.0.0.1"
             )
+
+
+class TestFdClientXml:
+    def test_modbus_client_config_is_valid_xml(
+        self, sceptre_app, ctx_with_provider, tmp_path
+    ):
+        """bennu reads <modbus-client>. Each Modbus connection, TCP or serial,
+        must close, and each client must close with the tag it opened. TCP and
+        serial share one client, because each client binds command port 1331."""
+
+        import xml.etree.ElementTree as ET
+        from pathlib import Path
+
+        from mako.template import Template
+
+        import phenix_apps.apps.sceptre as sceptre_pkg
+
+        sceptre_app.extract_nodes_type.return_value = [
+            fd_server(
+                "rtu-1",
+                [iface("IF0", "10.2.0.1")],
+                modbus=[{"type": "bus", "name": "bus-a"}],
+            ),
+            fd_server(
+                "rtu-2",
+                [
+                    iface("IF0", "10.2.0.2"),
+                    iface("IF1", "10.9.0.2", kind="serial", device="/dev/ttyS0"),
+                ],
+                **{"modbus-serial": [{"type": "bus", "name": "bus-s"}]},
+            ),
+        ]
+        ctx_with_provider.fd_servers()
+
+        client = node(
+            "client-1",
+            {"connected_rtus": ["rtu-1", "rtu-2"]},
+            interfaces=[iface("IF0", "10.2.0.9")],
+        )
+        sceptre_app.extract_nodes_type.return_value = [client]
+
+        template = Template(
+            filename=str(
+                Path(sceptre_pkg.__file__).parent / "templates" / "fd_client.mako"
+            )
+        )
+        sceptre_app.render.side_effect = lambda *a, **kw: Path(a[1]).write_text(
+            template.render(**kw)
+        )
+        sceptre_app.host_dir = lambda _: tmp_path
+
+        ctx_with_provider.fd_clients()
+
+        root = ET.parse(tmp_path / "config.xml").getroot()
+        clients = root.findall("./field-device/comms/modbus-client")
+        assert len(clients) == 1
+        conns = clients[0].findall("modbus-connection")
+        assert len(conns) == 2
+        assert conns[0].findtext("endpoint") == "tcp://10.2.0.1:502"
+        ports = [e.text for e in root.iter("command-interface")]
+        assert ports == ["tcp://10.2.0.9:1330", "tcp://10.2.0.9:1331"]
