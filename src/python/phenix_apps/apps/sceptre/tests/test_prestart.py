@@ -4,6 +4,8 @@ Covers the branches worth guarding: interface selection, fdlist zero-filling,
 OPC primary-vs-backup routing, and the two preserved bugs.
 """
 
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -185,6 +187,58 @@ class TestFdServerInterfaceSelection:
         ctx_with_provider.fd_servers()
 
         assert ctx_with_provider.fd_server_configs["rtu-1"].serial_dev == []
+
+
+class TestFdClientSerialDevice:
+    def test_client_gets_its_own_serial_device(
+        self, sceptre_app, ctx_with_provider, tmp_path
+    ):
+        """The server's serial_dev is its own device (and a list that is
+        emptied once the protocols take it). The client config must carry the
+        client's device instead."""
+
+        from mako.template import Template
+
+        import phenix_apps.apps.sceptre as sceptre_pkg
+
+        sceptre_app.extract_nodes_type.return_value = [
+            fd_server(
+                "rtu-1",
+                [
+                    iface("IF0", "10.2.0.1"),
+                    iface("IF1", "10.9.0.1", kind="serial", device="/dev/ttyS0"),
+                ],
+                **{"dnp3-serial": [{"type": "bus", "name": "bus-s"}]},
+            )
+        ]
+        ctx_with_provider.fd_servers()
+
+        client = node(
+            "client-1",
+            {"connected_rtus": ["rtu-1"]},
+            interfaces=[
+                iface("IF0", "10.2.0.9"),
+                iface("IF1", "10.9.0.9", kind="serial", device="/dev/ttyS7"),
+            ],
+        )
+        sceptre_app.extract_nodes_type.return_value = [client]
+
+        template = Template(
+            filename=str(
+                Path(sceptre_pkg.__file__).parent / "templates" / "fd_client.mako"
+            )
+        )
+        sceptre_app.render.side_effect = lambda *a, **kw: Path(a[1]).write_text(
+            template.render(**kw)
+        )
+        sceptre_app.host_dir = lambda _: tmp_path
+
+        ctx_with_provider.fd_clients()
+
+        endpoints = re.findall(
+            r"<endpoint>(.*?)</endpoint>", (tmp_path / "config.xml").read_text()
+        )
+        assert endpoints == ["tcp://10.2.0.1:20000", "/dev/ttyS7"]
 
 
 class TestRegisterOverrides:
