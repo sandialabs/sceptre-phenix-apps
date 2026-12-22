@@ -1,3 +1,14 @@
+> [!CAUTION]
+> **DEPRECATED AND ARCHIVED.** This repository is no longer maintained and does not accept changes.
+> The phēnix apps now live in [sceptre-phenix](https://github.com/sandialabs/sceptre-phenix):
+> the Python package in [`src/python/`](https://github.com/sandialabs/sceptre-phenix/tree/main/src/python)
+> and the mirror app in [`src/go/cmd/phenix-app-mirror/`](https://github.com/sandialabs/sceptre-phenix/tree/main/src/go/cmd/phenix-app-mirror).
+> Open issues and pull requests there instead.
+>
+> The apps moved in [sandialabs/sceptre-phenix#620](https://github.com/sandialabs/sceptre-phenix/pull/620).
+> The [migration guide](https://phenix.sceptre.dev/latest/apps-migration/) lists what changed and what you must update.
+> The rest of this README describes how this repository worked before the move.
+
 # phēnix Apps
 
 [![License](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
