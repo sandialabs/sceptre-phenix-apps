@@ -374,8 +374,9 @@ echo 'DONE!'
                         )
 
                     if not self.dryrun:
-                        mm.cc_filter(filter=f"name={hostname}")
-                        mm.cc_send(str(mm_config))
+                        # no filter is left set for later cc commands
+                        with utils.mm_cc_with_filter(mm, f"name={hostname}") as cc:
+                            cc.cc_send(str(mm_config))
 
                     # Increase all nets' starting IP for next loop
                     if net_info:

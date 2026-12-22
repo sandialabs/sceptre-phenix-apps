@@ -293,6 +293,9 @@ class RTDS(ComponentBase):
         utils.mm_delete_file(self.mm, f"name={host}", "/var/log/bennu-pybennu.out")
         utils.mm_delete_file(self.mm, f"name={host}", "/var/log/bennu-pybennu.err")
 
+        # the commands that wait for the VM leave their filter set
+        self.mm.clear_cc_filter()
+
         # Ensure RSCAD is stopped, even if stop stage didn't get hit
         if self.metadata.get("rscad_automation", {}).get("enabled"):
             self._stop_case(allow_failure=True)
