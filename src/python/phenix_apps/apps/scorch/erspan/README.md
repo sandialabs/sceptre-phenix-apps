@@ -14,7 +14,7 @@ stages: configure, cleanup
 
 | Stage | On the phenix host (through minimega's `shell`) | On the receiver (with `remote_config`, over SSH) |
 |---|---|---|
-| `configure` | Adds tunnel port `local_interface` to `local_bridge` and sets mirror `scorch-<local_interface>` on every VLAN except `excluded_vlans`. Mirrors already on the bridge are left alone (with a warning). | Creates ERSPAN interface `remote_interface` and brings it up; with `remote_bridge`, adds it there and floods to every other port. First failure stops the rest. |
+| `configure` | Adds tunnel port `local_interface` to `local_bridge` and sets mirror `scorch-<local_interface>` on every VLAN except `excluded_vlans`. Mirrors already on the bridge are left alone (with a warning). Fails if the bridge already has 32 mirrors. | Creates ERSPAN interface `remote_interface` and brings it up; with `remote_bridge`, adds it there and floods to every other port. First failure stops the rest. |
 | `cleanup` | Removes mirror `scorch-<local_interface>` from `local_bridge` and deletes `local_interface`. | Removes the flood flow and bridge port, then deletes `remote_interface`. Every command is tried, and every failure is reported. |
 
 Put it in `configure` and `cleanup` of the run, not `start` or `stop`; mirroring
@@ -43,6 +43,10 @@ or the `cleanup_` equivalents). For each command run on the phenix host or the
 receiver, `data` holds `host`, `cmd`, `stdout` and `stderr`, so this is the
 place to look when a mirror or tunnel does not come up. The password is never
 written to either file.
+
+The mirror is tagged with the name of the experiment
+(`external_ids:minimega-namespace`) and `external_ids:minimega-kind=app-erspan`,
+so phenix can count it toward the experiment.
 
 ## Before you start
 
@@ -143,13 +147,14 @@ To check a config before an experiment: `phenix-scorch-validate scenario.yaml`
 | Error | Cause and fix |
 |---|---|
 | `no VLANs left to mirror: the experiment has no VLANs, or excluded_vlans names all of them` | Nothing would be mirrored (an empty selection would make OVS mirror everything). Exclude fewer VLANs. |
-| local `ovs-vsctl: no bridge named <name>` | `local_bridge` is not the experiment's bridge. Check the bridge name (`ovs-vsctl list-br` on the phenix host). |
+| `bridge <name>: cannot read the Open vSwitch mirror list ''; check that the bridge exists` | `local_bridge` is not the experiment's bridge. Check the bridge name (`ovs-vsctl list-br` on the phenix host). |
 | local `... because a port named erspan1 already exists ...` | A previous run's `cleanup` did not run. Run it, or `ovs-vsctl del-port <bridge> erspan1` on the phenix host. |
 | `Remote command failed (exit code 1): sudo: a terminal is required to read the password ...` | `user` needs passwordless `sudo` on the receiver for `ip`, `ovs-vsctl` and `ovs-ofctl`. |
 | `Remote command failed (exit code 2): RTNETLINK answers: File exists` | In `configure`: `remote_interface` already exists on the receiver, from a run without `cleanup` or a `configure` that failed halfway. Run `cleanup`, or `sudo ip link del erspan1` there. |
 | `Remote command failed ...` from `ovs-vsctl` or `ovs-ofctl` (in `configure`) | `remote_bridge` does not exist on the receiver, or OVS is not running there. The interface was already created; run `cleanup` before retrying. |
 | `Remote command failed (exit code 1): Cannot find device "erspan1"` (in `cleanup`) | The receiver's interface is already gone: `cleanup` ran before, or `configure` never created it. Nothing is left to clean up. |
 | `local_ip: value is not a valid IPv4 or IPv6 address` (also `remote_ip`, `remote_config.ssh_ip`) | These must be IP addresses, not hostnames. |
+| `bridge <name> has 32 of 32 Open vSwitch mirrors; remove one before adding scorch-<local_interface>` | Open vSwitch only supports 32 mirrors per bridge, and silently ignores any beyond that. Stop a bridge or namespace capture that is still running, or remove a mirror that is no longer needed. |
 | warning `bridge <name> already has mirrors ...` | Something else already mirrors on `local_bridge`. It is left alone, but its traffic and this component's may overlap. |
 | warning `excluded_vlans names VLANs this experiment does not have ...` | A name in `excluded_vlans` matches no VLAN, so it excludes nothing. Check the spelling. |
 | `[Errno None] Unable to connect to port 22 on <address>` | Nothing answers SSH at `ssh_ip` from where phenix runs. |
@@ -160,7 +165,8 @@ To check a config before an experiment: `phenix-scorch-validate scenario.yaml`
 
 - A failed local command is logged as an error and recorded in
   `erspan_metadata_<stage>.json`, but does not fail the stage. A failed remote
-  command does.
+  command does, and `configure` also fails if it cannot tell how many mirrors
+  the bridge already has.
 - A `configure` that fails on the receiver leaves the phenix side set up: run
   `cleanup` before trying again.
 - Without `ssh_timeout`, SSH has no timeouts. The receiver's host key is

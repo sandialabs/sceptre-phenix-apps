@@ -70,8 +70,8 @@ the class's `metadata_model`; `execute_stage()` then parses it into
 rather than copying its fields onto the component. `metadata_model` is opt-in:
 a component without one, including out-of-tree components, reads the raw
 `self.metadata` Box as before, and the base never assigns its `config`. The
-validation helpers and the shared field types (`Name`, `Token`, `Args`,
-`FilterExpr`, `Seconds`, `Hostname`, `Interface`, `FilePath`) live in
+validation helpers and the shared field types (`Name`, `VlanName`, `Token`,
+`Args`, `FilterExpr`, `Seconds`, `Hostname`, `Interface`, `FilePath`) live in
 `common/metadata.py`, re-exported from `scorch/app.py`; use them for
 every hostname, interface and path. An `AppBase` app has no `metadata_model`
 hook: it calls `parse_metadata(Model, self.metadata, self.name, "app")` in

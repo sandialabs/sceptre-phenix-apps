@@ -115,7 +115,7 @@ VMCommand = Annotated[
 
 
 Stage = Literal["configure", "start", "stop", "cleanup"]
-_LIST_KEYS: Final = {"configure", "start", "stop", "cleanup", "vms"}
+_LIST_KEYS: Final[set[str]] = {"configure", "start", "stop", "cleanup", "vms"}
 
 
 def _nulls_to_lists(data: Any) -> Any:

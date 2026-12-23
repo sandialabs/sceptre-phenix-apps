@@ -1323,14 +1323,15 @@ def validate_ipv4(value: object, what: str) -> str:
 def _validate_mm_filter(cap_filter: str) -> str:
     """
     Ensure a capture filter can be wrapped in single quotes in a raw minimega
-    command: it may contain spaces, but no quotes, backslashes, '#' or line
-    breaks. A backslash is an escape inside quotes too (pkg/minicli/input.go),
+    command: it may contain spaces, but no quotes, backslashes, '#', '$' or line
+    breaks. minimega replaces a '$NAME' with the value from its own environment.
+    A backslash is an escape inside quotes too (pkg/minicli/input.go),
     so it is refused rather than doubled: `capture pcap filter` is re-lexed on
     the way to each host from its rendered text, which quotes only items with
     whitespace, so a one-word filter with a backslash, quote or '#' in it
     would not survive.
     """
-    if any(c in cap_filter for c in "'\"\\#\n\r"):
+    if any(c in cap_filter for c in "'\"\\#$\n\r"):
         raise AppError(f"invalid characters in capture filter '{cap_filter}'")
 
     return cap_filter
