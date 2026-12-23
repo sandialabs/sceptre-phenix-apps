@@ -1,7 +1,7 @@
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, Literal, Self
 
 from box import Box
 from pydantic import (
@@ -19,31 +19,32 @@ from phenix_apps.apps.scorch.app import (
     Interface,
     MetadataBlock,
     PositiveSeconds,
+    VlanName,
 )
-from phenix_apps.common import utils
+from phenix_apps.common import mmcapture, utils
 from phenix_apps.common.logger import logger
 
-MATCH_ALL_BPF = "len >= 0"
+MATCH_ALL_BPF = "len >= 0"  # for minimega before 3.4.0 only
 
 # TODO: bridge capture functionality from mm.py component
 # The issue with bridge captures in phenix is it will capture MGMT traffic,
 # which includes traffic from providers to simulators and bennu field devices.
-# The workaround for this could be to apply a filter with "capture pcap filter"
-# that excludes the IP address ranges used by MGMT and any other undesirable VLANs.
-# To work around issues with multiple experiments, the 'bridge-mode' argument
-# to phenix can be leveraged.
+# 'mode: namespace' avoids it: it leaves the MGMT VLAN out by default.
 
-# TODO: pcap file retrieval functionality from mm.py component (this assumes one node)
+# TODO: pcap file retrieval functionality from mm.py component (this assumes one
+# node). 'mode: namespace' needs none: the head node writes the file.
 # TODO: netflow capture
 # TODO: allow tcpdump and/or tshark to be used instead of minimega api
 
 
 # minimega needs the filter wrapped in single quotes, and re-lexes it on the
-# way to each host, so no quotes, backslashes, '#' or line breaks (the same
+# way to each host, so no quotes, backslashes, '#', '$' or line breaks (the same
 # rule as utils._validate_mm_filter)
 Bpf = Annotated[
     str,
-    StringConstraints(strip_whitespace=True, min_length=1, pattern=r"^[^'\"\\#\r\n]*$"),
+    StringConstraints(
+        strip_whitespace=True, min_length=1, pattern=r"^[^'\"\\#$\r\n]*$"
+    ),
 ]
 
 
@@ -64,6 +65,9 @@ class PCAPMetadata(BaseModel):
     vms: Annotated[list[VM], Field(min_length=1)]
     filter: Bpf | None = None
     snaplen: NonNegativeInt | None = None
+    format: Literal["pcap", "pcapng"] = "pcap"
+    mode: Literal["per_vm", "namespace"] = "per_vm"
+    vlans: Annotated[list[VlanName], Field(min_length=1)] | None = None
     convert_to_json: bool = False
     create_merged_pcap: bool = False
     dedupe: bool = True
@@ -94,6 +98,30 @@ class PCAPMetadata(BaseModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def _check_mode(self) -> Self:
+        if self.mode == "per_vm":
+            if self.vlans is not None:
+                raise ValueError("vlans: only used with mode: namespace")
+            return self
+
+        # one capture sees every selected port, so these have no meaning
+        own = {"interface", "filter", "snaplen"}
+        for i, vm in enumerate(self.vms):
+            if used := sorted(own & vm.model_fields_set):
+                raise ValueError(
+                    f"vms.{i}.{used[0]}: not used with mode: namespace, which "
+                    "captures every port of the listed VMs with the one "
+                    "filter and snaplen"
+                )
+
+        if used := sorted({"create_merged_pcap", "dedupe"} & self.model_fields_set):
+            raise ValueError(
+                f"{used[0]}: not used with mode: namespace, whose capture is "
+                "already one file with each frame once"
+            )
+        return self
+
 
 class PCAP(ComponentBase):
     """
@@ -115,42 +143,155 @@ class PCAP(ComponentBase):
                     f"'{command}' is unavailable on this host, which is required for PCAP processing"
                 )
 
+    @property
+    def _ext(self) -> str:
+        return ".pcapng" if self.config.format == "pcapng" else ".pcap"
+
+    @property
+    def _merged_name(self) -> str:
+        return f"merged{self._ext}"
+
     def start(self):
         logger.info(f"Starting user component: {self.name}")
 
         self._check_run_order()
+        mmcapture.check_folder(self.base_dir)
+        modern = self._check_support()
 
-        vms = self.config.vms
+        if self.config.mode == "namespace":
+            self._start_namespace()
+        elif modern:
+            self._start_vms()
+        else:
+            self._start_vms_legacy()
+
+        logger.info(f"Started user component: {self.name}")
+
+    def _check_support(self) -> bool:
+        """Whether minimega has the 3.4.0 capture commands. Fail before any
+        command runs when the metadata needs them and minimega does not."""
+
+        support = self.capture_support()
+        if self.config.mode == "namespace":
+            support.require("mode: namespace")
+        if self.config.format == "pcapng":
+            support.require("format: pcapng")
+        return support.available
+
+    def _targets(self) -> list[tuple[str, int, Path]]:
+        """The hostname, interface index and capture file of each listed VM."""
+
+        targets = []
+        for vm in self.config.vms:
+            hostname, interface = self.get_host_and_iface(Box(vm.model_dump()))
+            path = Path(self.base_dir, f"{hostname}-{interface}{self._ext}")
+            targets.append((hostname, interface, path))
+        return targets
+
+    def _is_ours(self, row: dict[str, str]) -> bool:
+        """True for a capture of any run and loop of this component, which writes to
+        `scorch/run-<n>/<name>/`."""
+
+        scorch = self.base_dir.parents[2]
+        path = mmcapture.path_of(row)
+        if path is None or not path.is_relative_to(scorch):
+            return False
+        return path.relative_to(scorch).parts[1:2] == (self.name,)
+
+    def _start_vms(self) -> None:
+        """One capture per VM interface, each with its own filter and snaplen.
+        Nothing is cleared or set namespace-wide, so other captures go on."""
+
+        targets = self._targets()
+        options = [
+            mmcapture.capture_options(
+                filter=vm.filter or self.config.filter,
+                snaplen=self.config.snaplen if vm.snaplen is None else vm.snaplen,
+                format=self.config.format,
+            )
+            for vm in self.config.vms
+        ]
+
+        # a start that was killed leaves captures, and minimega refuses a second
+        # capture to the same file
+        leftover = [
+            row
+            for row in mmcapture.rows(self.mm.capture())
+            if self._is_ours(row)
+            and any(mmcapture.is_vm(row, host, iface) for host, iface, _ in targets)
+        ]
+        mmcapture.delete(self.mm, leftover)
+
+        logger.info(f"starting capture for {len(targets)} VMs")
+        for i, (hostname, interface, filepath) in enumerate(targets):
+            logger.info(
+                f"starting capture on '{hostname}' interface '{interface}' to '{filepath}' ({i + 1} of {len(targets)})"
+            )
+            self.mm.capture_pcap_vm(
+                hostname, interface, str(filepath), option=options[i]
+            )
+
+    def _start_vms_legacy(self) -> None:
+        """For minimega before 3.4.0: set the namespace's filter and snaplen
+        around each capture."""
+
+        targets = self._targets()
         # Delete only our own leftover captures. "clear capture pcap" stops
         # every capture in the namespace, including other components' (mm's
         # bridge capture), so it is never used here.
-        for vm in vms:
-            hostname, interface = self.get_host_and_iface(Box(vm.model_dump()))
+        for hostname, interface, _ in targets:
             try:
                 self.mm.capture_pcap_delete_vm(hostname, interface)
             except Exception as ex:
                 # nothing to delete is the normal case
                 logger.debug(f"no leftover capture on '{hostname}' {interface}: {ex}")
 
-        logger.info(f"starting capture for {len(vms)} VMs")
+        logger.info(f"starting capture for {len(targets)} VMs")
         try:
-            for i, vm in enumerate(vms):
-                hostname, interface = self.get_host_and_iface(Box(vm.model_dump()))
-                filepath = Path(self.base_dir, f"{hostname}-{interface}.pcap")
-
+            for i, (hostname, interface, filepath) in enumerate(targets):
+                vm = self.config.vms[i]
                 self._set_capture_options(
                     vm.filter or self.config.filter,
                     self.config.snaplen if vm.snaplen is None else vm.snaplen,
                 )
                 logger.info(
-                    f"starting capture on '{hostname}' interface '{interface}' to '{filepath}' ({i + 1} of {len(vms)})"
+                    f"starting capture on '{hostname}' interface '{interface}' to '{filepath}' ({i + 1} of {len(targets)})"
                 )
                 self.mm.capture_pcap_vm(hostname, interface, str(filepath))
         finally:
             # unset, so they do not apply to later captures in the namespace
             self._set_capture_options(None, None)
 
-        logger.info(f"Started user component: {self.name}")
+    def _start_namespace(self) -> None:
+        """One capture of every edge port of the listed VMs, written on the
+        head node. A frame between two of the VMs is in the file once."""
+
+        hostnames = [vm.hostname for vm in self.config.vms]
+        for hostname in hostnames:
+            self.require_node(hostname)
+
+        vlans = mmcapture.namespace_vlans(
+            self.config.vlans,
+            self.experiment.status.vlans,
+            self.experiment.spec.topology.nodes,
+        )
+        options = mmcapture.capture_options(
+            filter=self.config.filter,
+            snaplen=self.config.snaplen,
+            format=self.config.format,
+            vlans=vlans,
+            vms=hostnames,
+            max_snaplen=mmcapture.MAX_NAMESPACE_SNAPLEN,
+        )
+        filepath = Path(self.base_dir, self._merged_name)
+
+        listing = mmcapture.rows(self.mm.capture_pcap_namespace())
+        mmcapture.delete_namespace(self.mm, filter(self._is_ours, listing))
+
+        logger.info(
+            f"starting namespace capture of {len(hostnames)} VMs on VLANs {vlans} to '{filepath}'"
+        )
+        self.mm.capture_pcap_namespace(str(filepath), option=options)
 
     def _set_capture_options(self, bpf: str | None, snaplen: int | None) -> None:
         """Set minimega's namespace-wide filter and snaplen, which it copies
@@ -185,36 +326,72 @@ class PCAP(ComponentBase):
         ):
             logger.warning(message)
 
-    def _stop_captures(self) -> tuple[list[Path], dict[str, str]]:
-        """Stop the capture on each listed interface; return the capture files
-        and which VM each came from, for the DoS special processing."""
+    def _stop_captures(
+        self,
+    ) -> tuple[list[Path], dict[str, str], dict[str, dict[str, Any]]]:
+        """Stop the capture on each listed interface; return the capture files,
+        which VM each came from (for the DoS special processing), and what
+        minimega reports for each file."""
 
-        pcap_paths = []
-        host_of: dict[str, str] = {}
+        targets = self._targets()
+        paths = [path for _, _, path in targets]
+        host_of = {path.name: hostname for hostname, _, path in targets}
 
-        vms = self.config.vms
-        logger.info(f"stopping captures for {len(vms)} VMs")
-        for i, vm in enumerate(vms):
-            hostname, interface = self.get_host_and_iface(Box(vm.model_dump()))
+        logger.info(f"stopping captures for {len(targets)} VMs")
+        if self.capture_support().available:
+            listing = mmcapture.rows(self.mm.capture())
+            ours = [row for row in listing if mmcapture.path_of(row) in paths]
+            mmcapture.delete(self.mm, ours)
+            return paths, host_of, self._report(paths, ours)
 
+        for i, (hostname, interface, _) in enumerate(targets):
             logger.info(
-                f"stopping PCAP capture on interface {interface} for VM {hostname} ({i + 1} of {len(vms)})"
+                f"stopping PCAP capture on interface {interface} for VM {hostname} ({i + 1} of {len(targets)})"
             )
             # only this interface: other captures on the VM are not ours
             self.mm.capture_pcap_delete_vm(hostname, interface)
 
-            pcap_path = Path(self.base_dir, f"{hostname}-{interface}.pcap")
-            pcap_paths.append(pcap_path)
-            host_of[pcap_path.name] = hostname
+        return paths, host_of, {}
 
-        return pcap_paths, host_of
+    def _stop_namespace(self) -> tuple[list[Path], dict[str, dict[str, Any]]]:
+        """Stop the namespace capture this component started."""
+
+        paths = [Path(self.base_dir, self._merged_name)]
+        listing = mmcapture.rows(self.mm.capture_pcap_namespace())
+        ours = [row for row in listing if mmcapture.path_of(row) in paths]
+        final = mmcapture.delete_namespace(self.mm, ours)
+
+        return paths, self._report(paths, ours, final)
+
+    @staticmethod
+    def _report(
+        paths: list[Path], *listings: list[dict[str, str]]
+    ) -> dict[str, dict[str, Any]]:
+        """What minimega reports for each file, by file name. Fail when a file has
+        no capture or its capture failed."""
+
+        found = {Path(row["path"]): row for row in mmcapture.latest(*listings)}
+        if missing := [str(path) for path in paths if path not in found]:
+            raise RuntimeError(
+                f"no minimega capture writes {', '.join(missing)}; 'start' did not "
+                "run, or another command stopped it"
+            )
+
+        members = [row for row in listings[-1] if row.get("member")]
+        mmcapture.check_final([*found.values(), *members])
+        return {path.name: mmcapture.summarize(row) for path, row in found.items()}
 
     def stop(self):
         logger.info(f"Stopping user component: {self.name}")
 
         self._check_run_order()
+        self._check_support()
 
-        pcap_paths, host_of = self._stop_captures()
+        host_of: dict[str, str] = {}
+        if self.config.mode == "namespace":
+            pcap_paths, reported = self._stop_namespace()
+        else:
+            pcap_paths, host_of, reported = self._stop_captures()
 
         logger.info(f"verifying {len(pcap_paths)} PCAP files")
         pcap_metadata = {}
@@ -235,11 +412,14 @@ class PCAP(ComponentBase):
                     f"failed validation of PCAP metadata for file {pcap_path}\nraw info: {pcap_info}"
                 )
 
-            pcap_metadata[pcap_path.name] = pcap_info
+            pcap_metadata[pcap_path.name] = {
+                **pcap_info,
+                **reported.get(pcap_path.name, {}),
+            }
 
         # merge pcap files together into a single consolidated PCAP
         # the pcaps that were merged will be moved into "raw" sub-directory
-        if self.config.create_merged_pcap:
+        if self.config.mode == "per_vm" and self.config.create_merged_pcap:
             logger.info(
                 f"merging {len(pcap_paths)} PCAP files into a single file (create_merged_pcap=true)"
             )
@@ -381,8 +561,9 @@ class PCAP(ComponentBase):
         logger.info(f"Stopped user component: {self.name}")
 
     def _merge_pcaps(
-        self, pcap_paths: list[Path], merged_name: str = "merged.pcap"
+        self, pcap_paths: list[Path], merged_name: str | None = None
     ) -> Path:
+        merged_name = merged_name or self._merged_name
         merged_path = Path(self.base_dir, merged_name)
 
         overwriting = bool(merged_path in pcap_paths)
@@ -390,6 +571,8 @@ class PCAP(ComponentBase):
             merged_path = merged_path.with_stem("temp_merged")
 
         mergecap_cmd = ["mergecap", "-w", str(merged_path)]
+        if self.config.format == "pcapng":
+            mergecap_cmd += ["-F", "pcapng"]
         mergecap_cmd += [str(p) for p in pcap_paths]
         utils.run_command(
             mergecap_cmd, timeout=self.config.merge_timeout
@@ -424,7 +607,7 @@ class PCAP(ComponentBase):
         ]
 
     def _dedupe_pcap(self, pcap_path: Path) -> None:
-        dd_path = Path(self.base_dir, "deduped.pcap")
+        dd_path = Path(self.base_dir, f"deduped{self._ext}")
         utils.run_command(
             ["editcap", "-d", str(pcap_path), str(dd_path)],
             timeout=self.config.merge_timeout,

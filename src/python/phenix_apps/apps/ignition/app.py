@@ -1,6 +1,7 @@
 import json
 import re
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,41 +17,47 @@ from phenix_apps.common import utils
 from phenix_apps.common.logger import logger
 
 # Templates
-TEMPLATES_DIR: Final = Path(Path(__file__).parent, "templates")
-PERSPECTIVE_TEMPLATES_DIR: Final = Path(TEMPLATES_DIR, "perspective")
-API_TEMPLATES_DIR: Final = Path(TEMPLATES_DIR, "api")
-TAG_FOLDER_RESOURCE_FILE: Final = Path(TEMPLATES_DIR, "tag-folder-resource.json")
-TAG_SYNC_TAG_FILE: Final = Path(TEMPLATES_DIR, "tag-sync-tag.json")
-TAG_SYNC_SCRIPT_FILE: Final = Path(TEMPLATES_DIR, "tag-sync.py")
+TEMPLATES_DIR: Final[Path] = Path(Path(__file__).parent, "templates")
+PERSPECTIVE_TEMPLATES_DIR: Final[Path] = Path(TEMPLATES_DIR, "perspective")
+API_TEMPLATES_DIR: Final[Path] = Path(TEMPLATES_DIR, "api")
+TAG_FOLDER_RESOURCE_FILE: Final[Path] = Path(TEMPLATES_DIR, "tag-folder-resource.json")
+TAG_SYNC_TAG_FILE: Final[Path] = Path(TEMPLATES_DIR, "tag-sync-tag.json")
+TAG_SYNC_SCRIPT_FILE: Final[Path] = Path(TEMPLATES_DIR, "tag-sync.py")
 # installed packages compile the Jython templates; keep the bytecode out of projects
-IGNORE_PYCACHE: Final = shutil.ignore_patterns("__pycache__")
+IGNORE_PYCACHE: Final[Callable[[Any, list[str]], set[str]]] = shutil.ignore_patterns(
+    "__pycache__"
+)
 
 # hosts: types
-GATEWAY_TYPE: Final = "gateway"
-PERSPECTIVE_TYPE: Final = "perspective"
+GATEWAY_TYPE: Final[str] = "gateway"
+PERSPECTIVE_TYPE: Final[str] = "perspective"
 
 # Fixed project name for the WebDev tag API
-API_PROJECT_NAME: Final = "api"
-HISTORY_PROVIDER_NAME: Final = "phenix-history"
-TAG_SYNC_NAME: Final = "_TagSync_"
+API_PROJECT_NAME: Final[str] = "api"
+HISTORY_PROVIDER_NAME: Final[str] = "phenix-history"
+TAG_SYNC_NAME: Final[str] = "_TagSync_"
 
 # How the Ignition 8.3 DNP3 driver names the points it browses
-OPC_SERVER: Final = "Ignition OPC UA Server"
-OPC_ITEM_PATH: Final = "ns=1;s=[{device}]{point}{index}"
-POINT_NAMES: Final = {
+OPC_SERVER: Final[str] = "Ignition OPC UA Server"
+OPC_ITEM_PATH: Final[str] = "ns=1;s=[{device}]{point}{index}"
+POINT_NAMES: Final[dict[str, str]] = {
     "ai": "AnalogInput",
     "ao": "AnalogOutput",
     "bi": "BinaryInput",
     "bo": "BinaryOutput",
 }
 # Ignition tag and folder naming rules
-TAG_NAME: Final = re.compile(r"[A-Za-z0-9_ '\-:()]{1,255}")
+TAG_NAME: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_ '\-:()]{1,255}")
 # the driver's own connection diagnostics, browsed as "[Diagnostics]/<name>"
-DIAGNOSTICS_FOLDER: Final = "_Diagnostics_"
-DIAGNOSTICS: Final = {"Hostname": "String", "Port": "Int4", "Status": "String"}
+DIAGNOSTICS_FOLDER: Final[str] = "_Diagnostics_"
+DIAGNOSTICS: Final[dict[str, str]] = {
+    "Hostname": "String",
+    "Port": "Int4",
+    "Status": "String",
+}
 
 # gwbk staging path on both guest OSes (drive-relative on Windows)
-GUEST_GWBK_DST: Final = "/restore.gwbk"
+GUEST_GWBK_DST: Final[str] = "/restore.gwbk"
 
 
 @dataclass(frozen=True)
@@ -101,7 +108,7 @@ class GuestLayout:
 
 
 # Windows images run /phenix/startup as SYSTEM and /phenix/user-startup at logon
-WINDOWS: Final = GuestLayout(
+WINDOWS: Final[GuestLayout] = GuestLayout(
     data_dir="Program Files/Inductive Automation/Ignition/data",
     startup_dir="/phenix/startup",
     user_startup_dir="/phenix/user-startup",
@@ -109,18 +116,20 @@ WINDOWS: Final = GuestLayout(
     newline="\r\n",
 )
 # Linux images run /etc/phenix/startup as root
-LINUX: Final = GuestLayout(
+LINUX: Final[GuestLayout] = GuestLayout(
     data_dir="/opt/ignition/data",
     startup_dir="/etc/phenix/startup",
     user_startup_dir="/phenix/user-startup",
     script_ext=".sh",
     newline="\n",
 )
-LAYOUTS: Final = {"windows": WINDOWS, "linux": LINUX}
+LAYOUTS: Final[dict[str, GuestLayout]] = {"windows": WINDOWS, "linux": LINUX}
 # Linux GUI images autologin root into XFCE; this autostart entry runs the
 # client script, since nothing else runs /phenix/user-startup there
-LINUX_AUTOSTART_FILE: Final = "99-ignition-perspective.desktop"
-LINUX_AUTOSTART_DST: Final = f"/root/.config/autostart/phenix-{LINUX_AUTOSTART_FILE}"
+LINUX_AUTOSTART_FILE: Final[str] = "99-ignition-perspective.desktop"
+LINUX_AUTOSTART_DST: Final[str] = (
+    f"/root/.config/autostart/phenix-{LINUX_AUTOSTART_FILE}"
+)
 
 
 def guest_layout(host: Any) -> GuestLayout:

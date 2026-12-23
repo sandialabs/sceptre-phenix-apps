@@ -4,6 +4,7 @@ commands must be single tokens, and run_command never goes through a shell.
 """
 
 import importlib
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -66,9 +67,9 @@ class TestValidateMmFilter:
         assert utils._validate_mm_filter("tcp port 80") == "tcp port 80"
 
     @pytest.mark.parametrize(
-        "value", ["x' or 1", 'a"b', "a\nb", "a\rb", "a\\nb", "a\\", "a#b"]
+        "value", ["x' or 1", 'a"b', "a\nb", "a\rb", "a\\nb", "a\\", "a#b", "a $B"]
     )
-    def test_rejects_quotes_backslashes_comments_and_line_breaks(self, value):
+    def test_rejects_text_that_minimega_would_change(self, value):
         with pytest.raises(AppError):
             utils._validate_mm_filter(value)
 
@@ -93,6 +94,9 @@ class FakeMM:
 
     def __init__(self):
         self.calls = []
+
+    def namespace(self, name):
+        return nullcontext(self)
 
     def __getattr__(self, name):
         return lambda *args: self.calls.append((name, *args))
