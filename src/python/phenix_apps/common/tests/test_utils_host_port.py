@@ -33,6 +33,11 @@ def test_split_host_port(value, expected):
         ("[fe80::1]:", "invalid port"),
         ("[fe80::1", "malformed address"),
         ("[fe80::1]502", "malformed address"),
+        ("not a host:2000", "invalid host"),
+        ("bad!host", "invalid host"),
+        ("-bad.example", "invalid host"),
+        ("[invalid::host]:2000", "invalid IPv6"),
+        ("[10.0.0.1]:2000", "invalid IPv6"),
     ],
 )
 def test_split_host_port_rejects_malformed_input(value, error):

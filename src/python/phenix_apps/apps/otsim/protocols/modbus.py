@@ -9,11 +9,11 @@ class Modbus(Protocol):
 
         self.addrs = {"coil": 1, "discrete": 10001, "input": 30001, "holding": 40001}
 
-    def init_xml_root(self, mode, node, name="modbus-outstation"):
+    def init_xml_root(self, mode, node, name="modbus-outstation", endpoint=None):
         self.mode = mode
 
         self.root = ET.Element("modbus", {"name": name, "mode": mode})
-        add_transport(self.root, mode, node, "modbus", 502, str)
+        add_transport(self.root, mode, node, "modbus", 502, str, endpoint)
 
     def registers_to_xml(self, registers):
         for reg in registers:

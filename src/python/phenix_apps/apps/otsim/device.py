@@ -3,6 +3,10 @@ import lxml.etree as ET
 from phenix_apps.apps.otsim.infrastructure import merge_infrastructure_with_default
 from phenix_apps.apps.otsim.protocols.dnp3 import DNP3
 from phenix_apps.apps.otsim.protocols.modbus import Modbus
+from phenix_apps.apps.otsim.protocols.protocol import (
+    _hostname,
+    parse_upstream_endpoints,
+)
 
 # Protocols a FEP can serve downstream. Add one here when the FEP gains a
 # server for it. A tuple, not a set, so FEP.downstream() keeps a fixed order.
@@ -112,13 +116,17 @@ class FEP(Device):
         protos = {}
 
         # Support legacy `connected_rtus` key if `upstream` key is not present.
-        for upstream in self.md.get("upstream", self.md.get("connected_rtus", [])):
+        upstreams = self.md.get("upstream", self.md.get("connected_rtus", []))
+        endpoints = parse_upstream_endpoints(self.md, _hostname(self.node), upstreams)
+
+        for upstream in upstreams:
             device = known[upstream]
+            endpoint = endpoints.get(upstream)
             served = device.served()
 
             if "modbus" in served:
                 client = Modbus()
-                client.init_xml_root("client", device.node)
+                client.init_xml_root("client", device.node, endpoint=endpoint)
                 client.registers_to_xml(served["modbus"])
 
                 config.append_to_root(client.root)
@@ -126,7 +134,7 @@ class FEP(Device):
 
             if "dnp3" in served:
                 client = DNP3()
-                client.init_xml_root("client", device.node)
+                client.init_xml_root("client", device.node, endpoint=endpoint)
                 client.init_master_xml(self.configs.get("scan-rate"))
                 client.registers_to_xml(served["dnp3"])
 
@@ -310,13 +318,17 @@ class FieldDeviceClient(Device):
     def configure(self, config, known):
         protos = {}
 
-        for downstream in self.md.get("connected_rtus", []):
+        upstreams = self.md.get("connected_rtus", [])
+        endpoints = parse_upstream_endpoints(self.md, _hostname(self.node), upstreams)
+
+        for downstream in upstreams:
             device = known[downstream]
+            endpoint = endpoints.get(downstream)
             served = device.served()
 
             if "modbus" in served:
                 client = Modbus()
-                client.init_xml_root("client", device.node)
+                client.init_xml_root("client", device.node, endpoint=endpoint)
                 client.registers_to_xml(served["modbus"])
 
                 config.append_to_root(client.root)
@@ -324,7 +336,7 @@ class FieldDeviceClient(Device):
 
             if "dnp3" in served:
                 client = DNP3()
-                client.init_xml_root("client", device.node)
+                client.init_xml_root("client", device.node, endpoint=endpoint)
                 client.init_master_xml(self.configs.get("scan-rate"))
                 client.registers_to_xml(served["dnp3"])
 

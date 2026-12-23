@@ -241,6 +241,41 @@ hosts:
     upstream: [ied]
 ```
 
+## Serial-to-TCP converters
+
+An FEP can poll a serial server over TCP, e.g. through a serial-to-TCP converter
+such as `com2tcp` on a Windows host, when it cannot share the serial link. Set
+`upstream-endpoints` on the FEP, keyed by upstream hostname, to `host[:port]`.
+The client then gets an `<endpoint>` instead of `<serial>`; the port defaults
+to 20000 for DNP3 and 502 for Modbus. The upstream server is unchanged, and
+upstreams without an entry keep their serial client. A key not in `upstream` is
+an error. The same key works on `fd-client` hosts with `connected_rtus`.
+
+## Serial converter example
+
+The IED serves DNP3 on `/dev/ttySER0`; a converter at `10.68.127.4:20001` bridges
+that line to TCP for the RTU:
+
+```yaml
+hosts:
+- hostname: ST27-ied
+  metadata:
+    type: fd-server
+    dnp3:
+      serial:
+        device: /dev/ttySER0
+        baud-rate: 9600
+      devices:
+      - name: brkr-1
+        type: breaker
+- hostname: ST27-rtu
+  metadata:
+    type: fep
+    upstream: [ST27-ied]
+    upstream-endpoints:
+      ST27-ied: 10.68.127.4:20001
+```
+
 # Node-RED
 [Node-RED](https://www.node-red.dev/) is a coding software that is
 used for creating flows of data between systems.
