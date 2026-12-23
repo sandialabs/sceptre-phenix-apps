@@ -44,3 +44,22 @@ or firewalls, using the GRE tunnel as the destination port for the mirrored
 traffic, except for the cluster host the `monitor` VM is scheduled on, which
 will instead use the tap of the `IF0` interface for the `monitor` VM as the
 mirror destination.
+
+#### Mirror limit
+
+Open vSwitch only supports 32 mirrors per bridge, and silently ignores any
+beyond that. To avoid ending up with a mirror that never sees any traffic, the
+app checks how many mirrors are already on each cluster host's bridge before
+creating a new one. If there is no room left, the stage fails with this error:
+
+```
+no Open vSwitch mirror left: bridge <bridge> on cluster host <host> has 32 of 32 Open vSwitch mirrors
+```
+
+If you run into this, remove a mirror that is no longer needed, or use a
+different bridge. Keep in mind that minimega's bridge and namespace captures
+also count toward the limit, as does any other mirror on the bridge.
+
+Each mirror is tagged with the name of the experiment
+(`external_ids:minimega-namespace`) and `external_ids:minimega-kind=app-mirror`,
+so phēnix can count it toward the experiment.

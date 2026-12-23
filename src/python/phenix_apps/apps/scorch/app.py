@@ -31,6 +31,7 @@ from phenix_apps.common.metadata import (  # noqa: F401
     PositiveSeconds,
     Seconds,
     Token,
+    VlanName,
     parse_metadata,
     validate_metadata,
 )

@@ -40,8 +40,8 @@ Duration = Annotated[
     BeforeValidator(_bare_ms),
     Field(pattern=r"^((\d+\.?\d*|\.\d+)(ns|us|µs|μs|ms|s|m|h))+$"),
 ]
-_RATE: Final = re.compile(r"^(\d+(?:\.\d+)?)\s*(kbit|mbit|gbit)$")
-_UNITS: Final = ("kbit", "mbit", "gbit")
+_RATE: Final[re.Pattern[str]] = re.compile(r"^(\d+(?:\.\d+)?)\s*(kbit|mbit|gbit)$")
+_UNITS: Final[tuple[str, ...]] = ("kbit", "mbit", "gbit")
 
 
 def _rate(value: str) -> str:

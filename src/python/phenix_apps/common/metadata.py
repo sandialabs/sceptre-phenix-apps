@@ -5,7 +5,7 @@ from typing import Annotated, Any
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 
-from phenix_apps.common import utils
+from phenix_apps.common import mmcapture, utils
 from phenix_apps.common.error import AppError
 from phenix_apps.common.logger import logger
 
@@ -38,6 +38,8 @@ def _hostname(value: str) -> str:
 # arguments, never a shell: it also takes the `( ) [ ] ! & | < > ^` of a
 # tcpdump filter. An empty Args or FilterExpr is valid.
 Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][\w.-]*$")]
+# A VLAN name may hold characters that a Name may not, such as `/`, `@` and `&`.
+VlanName = Annotated[str, Field(pattern=mmcapture.VLAN_NAME_PATTERN)]
 Token = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.:+,=@/\[\]-]+$")]
 Args = Annotated[str, Field(pattern=r"^[A-Za-z0-9_ .,:=@%/+-]*$")]
 FilterExpr = Annotated[str, Field(pattern=r"^[A-Za-z0-9_ .,:=@%/+*()\[\]!&|<>^-]*$")]
