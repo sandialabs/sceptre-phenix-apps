@@ -81,11 +81,26 @@ def annotation_true(node: dict, key: str) -> bool:
     return value not in (False, 0)
 
 
+_HOSTNAME_RE: Final[re.Pattern[str]] = re.compile(
+    r"[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?"
+)
+
+
+def _is_ip_or_hostname(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    labels = host.removesuffix(".").split(".")
+    return len(host) <= 253 and all(_HOSTNAME_RE.fullmatch(x) for x in labels)
+
+
 def split_host_port(value: str) -> tuple[str, int | None]:
     """
     Split 'host', 'host:port', '[ipv6]:port' or a bare IPv6 address into the
-    host and the port, or None when there is no port. The host is not checked:
-    it may be an address, a hostname or an interface name.
+    host and the port, or None when there is no port. The host must be an IP
+    address or a hostname (which also covers an interface name).
     """
     host, port = value, None
 
@@ -99,6 +114,13 @@ def split_host_port(value: str) -> tuple[str, int | None]:
 
     if not host:
         raise ValueError(f"no host in '{value}'")
+    if value.startswith("["):
+        try:
+            ipaddress.IPv6Address(host)
+        except ValueError:
+            raise ValueError(f"invalid IPv6 address '{host}' in '{value}'") from None
+    elif not _is_ip_or_hostname(host):
+        raise ValueError(f"invalid host '{host}' in '{value}'")
     if port is None:
         return host, None
     if not port.isdigit() or not 0 < int(port) < 65536:
