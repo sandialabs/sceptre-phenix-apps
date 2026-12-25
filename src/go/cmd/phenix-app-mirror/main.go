@@ -697,9 +697,10 @@ func createGRETunnel(
 ) error {
 	log.Info("creating GRE port", "name", name, "to", targetHostname, "host", clusterHost)
 
-	// Create GRE tunnel to target VM
+	// Create GRE tunnel to target VM. A full-size frame plus the GRE header is
+	// larger than the MTU, so let the tunnel split it instead of dropping it.
 	cmd := fmt.Sprintf(
-		`ovs-vsctl add-port %s %s -- set interface %s type=gre options:remote_ip=%s`,
+		`ovs-vsctl add-port %s %s -- set interface %s type=gre options:remote_ip=%s options:df_default=false`,
 		amd.MirrorBridge, name, name, targetIP,
 	)
 

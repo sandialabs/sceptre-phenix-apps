@@ -44,3 +44,7 @@ or firewalls, using the GRE tunnel as the destination port for the mirrored
 traffic, except for the cluster host the `monitor` VM is scheduled on, which
 will instead use the tap of the `IF0` interface for the `monitor` VM as the
 mirror destination.
+
+A copy of a full-size frame does not fit in one packet of the tunnel. The tunnel
+splits it, and the tool that reads the target interface has to join the IP
+fragments. Zeek and Suricata do that by default.
