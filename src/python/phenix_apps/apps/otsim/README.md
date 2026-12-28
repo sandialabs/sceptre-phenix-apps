@@ -321,3 +321,36 @@ the DNP3 points its outstation serves (`AnalogInput 0` is `cap1.voltage` of a
 `capacitor`, ...) and its listen endpoint, using the same register processing and
 numbering as the generated config. Other apps (Ignition) build their point names from
 it, so changes to how registers are collected or numbered here change those apps too.
+
+## Point list
+
+The app writes the DNP3 points of every `fd-server` and `fep` to
+`ot-sim/point-list.csv` in the experiment's directory on the phenix host, so you
+can look up what a point number means. For an RTU with a breaker `sw1`, the list
+looks like this:
+
+```csv
+Device,IP Address,DNP3 Address,Point Type,Index,Name,Equipment,Description,Unit,Scale,Control
+rtu-1,10.0.0.1,1024,Analog Input,0,sw1.voltage,sw1,Breaker voltage,V,1,no
+rtu-1,10.0.0.1,1024,Analog Input,1,sw1.current,sw1,Breaker current,A,1,no
+rtu-1,10.0.0.1,1024,Analog Input,2,sw1.freq,sw1,Breaker frequency,Hz,1,no
+rtu-1,10.0.0.1,1024,Analog Input,3,sw1.power,sw1,Breaker power,kW,1,no
+rtu-1,10.0.0.1,1024,Binary Input,0,sw1.status,sw1,"Breaker status, 0 = open, 1 = closed",,1,no
+rtu-1,10.0.0.1,1024,Binary Output,0,sw1.controls,sw1,"Breaker command, 0 = open, 1 = close",,1,yes
+```
+
+| Column | Meaning |
+|---|---|
+| Device | hostname of the RTU or field device |
+| IP Address | where a DNP3 master reaches it, or `serial` for an outstation on a serial port |
+| DNP3 Address | its outstation address |
+| Point Type, Index | the point as a DNP3 master addresses it. Each type counts from 0 |
+| Name | the ot-sim tag |
+| Equipment | the device in the power system that the point belongs to |
+| Description, Unit | what the value is. The unit is empty when the point has none or it is not known |
+| Scale | always 1, because ot-sim sends the values unscaled |
+| Control | `yes` for a point that a master can write |
+
+An app that configures a DNP3 master can write the same list for the outstations
+its master polls, with `Outstations.write_point_list` in `points.py`, and put it
+on that machine.

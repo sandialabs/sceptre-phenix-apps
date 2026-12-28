@@ -1,11 +1,13 @@
 """Tests for the build-time outstation point map and the DNP3 numbering it mirrors."""
 
+import csv
+
 import lxml.etree as ET
 import pytest
 from box import Box
 
 from phenix_apps.apps.otsim.device import Register
-from phenix_apps.apps.otsim.points import OutstationPoint, Outstations
+from phenix_apps.apps.otsim.points import KINDS, OutstationPoint, Outstations
 from phenix_apps.apps.otsim.protocols.dnp3 import DNP3, assign_addresses
 from phenix_apps.apps.otsim.protocols.modbus import Modbus
 from phenix_apps.apps.otsim.protocols.protocol import resolve_endpoint
@@ -466,3 +468,48 @@ def test_serial_outstation_has_no_tcp_endpoint():
     assert rtus.endpoint("rtu")[1] == 20000
     with pytest.raises(ValueError, match="'ied' serves DNP3 on a serial port"):
         rtus.endpoint("ied")
+
+
+def test_point_list_has_the_dnp3_points_of_every_outstation(tmp_path):
+    rtus = scenario(
+        [
+            ("rtu", {"type": "fep", "upstream": ["brk-ied"]}),
+            (
+                "brk-ied",
+                {"type": "fd-server", "dnp3": [{"name": "sw1", "type": "breaker"}]},
+            ),
+            (
+                "mb-ied",
+                {"type": "fd-server", "modbus": [{"name": "load1", "type": "load"}]},
+            ),
+        ]
+    )
+    rtus.write_point_list(tmp_path / "all.csv")
+    rtus.write_point_list(tmp_path / "rtu.csv", ["rtu"])
+
+    with open(tmp_path / "all.csv", newline="") as f:
+        rows = list(csv.DictReader(f))
+    assert {row["Device"] for row in rows} == {"rtu", "brk-ied"}
+    rtu = [row for row in rows if row["Device"] == "rtu"]
+    assert [(row["Point Type"], int(row["Index"]), row["Name"]) for row in rtu] == [
+        (KINDS[p.kind], p.index, p.tag) for p in rtus.points("rtu")
+    ]
+    control = next(row for row in rtu if row["Name"] == "sw1.controls")
+    assert control["Description"] == "Breaker command, 0 = open, 1 = close"
+    assert control["Control"] == "yes"
+    with open(tmp_path / "rtu.csv", newline="") as f:
+        assert list(csv.DictReader(f)) == rtu
+
+
+def test_a_value_of_a_three_phase_variable_keeps_its_unit():
+    point = OutstationPoint(
+        kind="ai",
+        index=0,
+        tag="bus1.voltage_0",
+        device="bus1",
+        device_type="bus",
+        variable="voltage_0",
+        register_type="analog-read",
+        protocol="dnp3",
+    )
+    assert (point.description, point.unit) == ("Bus voltage, phase index 0", "V")
