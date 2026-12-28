@@ -7,8 +7,11 @@ rendered, so both always agree.
 """
 
 import copy
-from collections.abc import Callable
+import csv
+import re
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from box import Box
@@ -19,6 +22,31 @@ from phenix_apps.apps.otsim.protocols.protocol import resolve_endpoint, resolve_
 
 OUTSTATION_TYPES = ("fd-server", "fep")
 DNP3_PORT = 20000
+DNP3_ADDRESS = 1024  # what `protocols.dnp3` gives every outstation
+
+KINDS = {
+    "ai": "Analog Input",
+    "ao": "Analog Output",
+    "bi": "Binary Input",
+    "bo": "Binary Output",
+}
+UNITS = {
+    "voltage": "V",
+    "current": "A",
+    "freq": "Hz",
+    "power": "kW",
+    "active_power": "kW",
+    "reactive_power": "kvar",
+    "V": "V",
+    "I": "A",
+    "P": "kW",
+    "Q": "kvar",
+}
+# A value of one phase, such as `Va-mag` or `Ib-ang`.
+PHASE_VARIABLE = re.compile(r"([VIPQ])[abc](-mag|-ang)?")
+# One value of a variable with `phases: N`, such as `voltage_0`.
+VECTOR_VALUE = re.compile(r"(.+)_(\d+)")
+WORDS = {"freq": "frequency", "setpt": "setpoint", "controls": "control"}
 
 
 @dataclass(frozen=True)
@@ -41,6 +69,31 @@ class OutstationPoint:
     @property
     def writable(self) -> bool:
         return self.kind in ("ao", "bo")
+
+    @property
+    def unit(self) -> str:
+        """The unit of the value, or "" when it has none or it is not known."""
+        if not self.analog:
+            return ""
+        name = self.variable.removeprefix("from_").removeprefix("to_")
+        if value := VECTOR_VALUE.fullmatch(name):
+            name = value[1]
+        if phase := PHASE_VARIABLE.fullmatch(name):
+            return "deg" if phase[2] == "-ang" else UNITS[phase[1]]
+        return UNITS.get(name, "")
+
+    @property
+    def description(self) -> str:
+        words = WORDS.get(self.variable, self.variable.replace("_", " "))
+        if value := VECTOR_VALUE.fullmatch(self.variable):
+            words = f"{value[1].replace('_', ' ')}, phase index {value[2]}"
+        if self.device_type == "breaker" and self.variable == "status":
+            words = "status, 0 = open, 1 = closed"
+        if self.device_type == "breaker" and self.variable == "controls":
+            words = "command, 0 = open, 1 = close"
+        if self.device_type == "regulator" and self.variable == "setpt":
+            words = "tap position setpoint"
+        return f"{self.device_type.capitalize()} {words}"
 
 
 class Outstations:
@@ -154,6 +207,63 @@ class Outstations:
             )
             for point_kind, index, reg in assign_addresses(registers)
         ]
+
+    def serves_dnp3(self, hostname: str) -> bool:
+        """Whether the host is an outstation with DNP3 points."""
+        if self._type(hostname) == "fd-server":
+            return "dnp3" in self._nodes[hostname].metadata
+        if self._type(hostname) == "fep":
+            return "dnp3" in FEP(self._nodes[hostname]).downstream()
+        return False
+
+    def write_point_list(
+        self, path: str | Path, hostnames: Iterable[str] | None = None
+    ) -> None:
+        """Write the DNP3 points of the outstations to a CSV file, one line per point.
+
+        An app that configures a DNP3 master gives the `hostnames` that the master
+        polls and puts the file on its machine. Without `hostnames`, the list has
+        every outstation of the experiment.
+        """
+        if hostnames is None:
+            hostnames = [name for name in self._nodes if self.serves_dnp3(name)]
+
+        with open(path, "w", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(
+                [
+                    "Device",
+                    "IP Address",
+                    "DNP3 Address",
+                    "Point Type",
+                    "Index",
+                    "Name",
+                    "Equipment",
+                    "Description",
+                    "Unit",
+                    "Scale",
+                    "Control",
+                ]
+            )
+            for hostname in hostnames:
+                serial = resolve_serial(self._nodes[hostname], "dnp3") is not None
+                address = "serial" if serial else self.endpoint(hostname)[0]
+                for point in self.points(hostname):
+                    writer.writerow(
+                        [
+                            hostname,
+                            address,
+                            DNP3_ADDRESS,
+                            KINDS[point.kind],
+                            point.index,
+                            point.tag,
+                            point.device,
+                            point.description,
+                            point.unit,
+                            1,  # ot-sim sends DNP3 values unscaled
+                            "yes" if point.writable else "no",
+                        ]
+                    )
 
     def endpoint(self, hostname: str) -> tuple[str, int]:
         """The `(ip, port)` the host's DNP3 outstation listens on.

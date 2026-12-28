@@ -10,6 +10,7 @@ from phenix_apps.apps.otsim.device import FEP, FieldDeviceClient, FieldDeviceSer
 from phenix_apps.apps.otsim.infrastructure import Infrastructure
 from phenix_apps.apps.otsim.logic import Logic
 from phenix_apps.apps.otsim.nodered import NodeRed
+from phenix_apps.apps.otsim.points import Outstations
 from phenix_apps.common import utils
 from phenix_apps.common.logger import logger
 
@@ -470,5 +471,8 @@ class OTSim(AppBase):
                     "dst": "/etc/phenix/startup/90-helics-broker.sh",
                 },
             )
+
+        outstations = Outstations(self.extract_app(self.name), self.extract_node)
+        outstations.write_point_list(self.otsim_dir / "point-list.csv")
 
         logger.info(f"Started user application: {self.name}")
