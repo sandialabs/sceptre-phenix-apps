@@ -15,6 +15,7 @@ try {
     # The WinNT provider works on every Windows build; Set-LocalUser does not.
     $computer = [ADSI]"WinNT://$env:COMPUTERNAME,computer"
     $users = @{}
+    $autoStart = @()
     foreach ($child in $computer.Children) {
         if ($child.SchemaClassName -eq 'user') { $users[[string]$child.Name] = $child }
     }
@@ -63,6 +64,7 @@ try {
             throw "update the logon password of service $($service.Name): error $($changed.ReturnValue)"
         }
         Write-Output "updated service logon password: $($service.Name)"
+        if ($service.StartMode -eq 'Auto') { $autoStart += $service.Name }
     }
 % endfor
 
@@ -84,6 +86,14 @@ try {
     Remove-ItemProperty -Path $winlogon -Name AutoLogonCount -ErrorAction SilentlyContinue
     Write-Output 'autologon disabled'
 % endif
+
+    # Windows refuses a service that starts between the change of its account's password
+    # and of its own copy. Start it last: it can depend on another such service.
+    $failed = @()
+    foreach ($name in $autoStart) {
+        try { Start-Service -Name ([WildcardPattern]::Escape($name)) } catch { $failed += "$_" }
+    }
+    if ($failed) { throw $failed -join '; ' }
 
     Set-Content -Path $result -Value 'ok'
 } catch {
