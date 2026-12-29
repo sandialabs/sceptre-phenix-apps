@@ -4,6 +4,7 @@ import os
 import re
 import stat
 import subprocess
+from base64 import b64decode
 from pathlib import Path
 
 import pytest
@@ -467,19 +468,17 @@ def render_windows(app, **plan):
     return app.render_script(plan).read_text()
 
 
-@pytest.mark.parametrize(
-    ("password", "literal"),
-    [
-        ("it's $100", "'it''s $100'"),
-        ("'quoted'", "'''quoted'''"),
-        ('"dq" `n $(calc) $env:X', "'\"dq\" `n $(calc) $env:X'"),
-        ("${7*7} <% x %>", "'${7*7} <% x %>'"),
-    ],
-)
-def test_windows_script_quotes_a_password(monkeypatch, tmp_path, password, literal):
-    script = render_windows(make_app(monkeypatch, tmp_path), users={"bob": password})
+def test_windows_passwords_are_beside_the_script(monkeypatch, tmp_path):
+    app = make_app(monkeypatch, tmp_path)
+    users = {"bob": "it's $100 ${7*7}", "Administrator": LITERAL}
+    script = render_windows(app, users=users)
+    plan = HostPlan(hostname="win", os_type="windows", users=users)
 
-    assert f"    $password = {literal}\n" in script
+    # Windows logs the script's text, so no password may be in it
+    assert not [password for password in users.values() if password in script]
+    lines = app.write_passwords(plan).read_text().splitlines()
+    assert [b64decode(line).decode() for line in lines] == list(users.values())
+    assert "@($passwords)[1]\n    $users['Administrator']" in script
 
 
 def test_windows_script_steps_and_autologon(monkeypatch, tmp_path):
@@ -495,12 +494,12 @@ def test_windows_script_steps_and_autologon(monkeypatch, tmp_path):
         'throw "cannot remove the autologon user vagrant while autologon is kept"',
         'throw "no local user Administrator"',
         "$users['Administrator'].SetPassword($password)",
-        "Set-ItemProperty -Path $winlogon -Name DefaultPassword -Value $password",
+        "'DefaultPassword', $password)",
         "StartName='.\\\\Administrator' OR StartName='$env:COMPUTERNAME\\\\Admin",
         "Win32_UserProfile",
         "$computer.Delete('user', 'vagrant')",
         "Set-Content -Path $result -Value 'ok'",
-        "} finally {\n    Remove-Item -LiteralPath $PSCommandPath",
+        "} finally {\n    [IO.File]::Delete($password_file)\n    Remove-Item -LiteralPath",
     ]
     positions = [keep.find(step) for step in steps]
     assert -1 not in positions, steps[positions.index(-1)]
@@ -509,7 +508,7 @@ def test_windows_script_steps_and_autologon(monkeypatch, tmp_path):
 
     assert "Set-ItemProperty -Path $winlogon -Name AutoAdminLogon -Value '0'" in disable
     assert "Remove-ItemProperty -Path $winlogon -Name DefaultPassword" in disable
-    assert "-Name DefaultPassword -Value" not in disable
+    assert "'DefaultPassword', $password)" not in disable
     assert "cannot remove the autologon user" not in disable
     for script in (keep, disable):
         assert script.count("{") == script.count("}")
@@ -533,13 +532,18 @@ def test_pre_start_on_the_dry_run_input(monkeypatch, tmp_path):
     placed = {h: [(i["src"], i["dst"]) for i in each] for h, each in injects.items()}
     assert placed == {
         "web": [(str(out / "web.sh"), "/etc/phenix/startup/50-harden.sh")],
-        "win": [(str(out / "win.ps1"), "/phenix/startup/50-harden.ps1")],
+        "win": [
+            (str(out / "win.ps1"), "/phenix/startup/50-harden.ps1"),
+            (str(out / "win.txt"), "/phenix/startup/50-harden.txt"),
+        ],
         "router": [],
         "kali": [],
     }
     assert {i["permissions"] for each in injects.values() for i in each} == {"0600"}
     modes = {path.name: stat.S_IMODE(path.stat().st_mode) for path in out.iterdir()}
-    assert modes == {"web.sh": 0o600, "win.ps1": 0o600, "credentials.yml": 0o600}
+    assert modes == dict.fromkeys(
+        ["web.sh", "win.ps1", "win.txt", "credentials.yml"], 0o600
+    )
 
     admin = {"Administrator": derived("win", "Administrator"), "engineer": LITERAL}
     web = {"os": "linux", "users": {"root": derived("web", "root")}, "removed": []}
