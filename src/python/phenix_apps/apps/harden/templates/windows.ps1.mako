@@ -22,7 +22,9 @@ try {
     $autoUser = [string]$logon.DefaultUserName
     $autoDomain = [string]$logon.DefaultDomainName
     # The autologon account, while autologon is on, is local when its domain is unset, '.', or this machine.
-    $autoIsLocal = [string]$logon.AutoAdminLogon -eq '1' -and $autoUser -and (-not $autoDomain -or $autoDomain -eq '.' -or $autoDomain -ieq $env:COMPUTERNAME)
+    # A domain controller has only the domain's accounts.
+    $isDC = (Get-CimInstance Win32_ComputerSystem).DomainRole -ge 4
+    $autoIsLocal = [string]$logon.AutoAdminLogon -eq '1' -and $autoUser -and ($isDC -or -not $autoDomain -or $autoDomain -eq '.' -or $autoDomain -ieq $env:COMPUTERNAME)
 
 % if autologon == "keep":
 % for name in remove_users:
