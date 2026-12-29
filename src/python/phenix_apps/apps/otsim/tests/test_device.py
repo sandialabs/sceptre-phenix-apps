@@ -70,7 +70,7 @@ def test_master_uses_configured_scan_rate(cls, devices):
     assert master.findtext("scan-rate") == "10"
 
 
-def chain(fep_md):
+def chain(fep_md, client_md=None):
     """A Modbus field device behind a FEP, and a client behind the FEP."""
 
     rtu = FieldDeviceServer(
@@ -82,7 +82,13 @@ def chain(fep_md):
     fep.process(known)
     known["fep-1"] = fep
 
-    client = FieldDeviceClient(node("scada", {"connected_rtus": ["fep-1"]}, "10.0.0.3"))
+    client = FieldDeviceClient(
+        node(
+            "scada",
+            {"connected_rtus": ["fep-1"], **(client_md or {})},
+            "10.0.0.3",
+        )
+    )
     config = Config()
     config.init_xml_root()
     client.process(known)
@@ -105,6 +111,15 @@ def test_client_behind_fep_follows_its_downstream_protocols():
 
     assert root.findtext("modbus[@mode='client']/endpoint") == "10.0.0.2:502"
     assert root.find("dnp3[@mode='client']") is None
+
+
+def test_fd_client_supports_upstream_endpoint_override():
+    root = chain(
+        {},
+        {"upstream-endpoints": {"fep-1": "[2001:db8::1]:20001"}},
+    )
+
+    assert root.findtext("dnp3[@mode='client']/endpoint") == "[2001:db8::1]:20001"
 
 
 def test_fep_behind_fep_polls_what_the_upstream_fep_serves():
@@ -153,13 +168,13 @@ SERIAL_IED = {
 }
 
 
-def serial_chain(ied_md):
+def serial_chain(ied_md, fep_md=None):
     """A field device with `ied_md` polled by a FEP; returns both configs."""
 
     ied = FieldDeviceServer(node("ied-1", ied_md, "10.0.0.1"))
     ied.process({})
     known = {"ied-1": ied}
-    fep = FEP(node("rtu-1", {"upstream": ["ied-1"]}, "10.0.0.2"))
+    fep = FEP(node("rtu-1", {"upstream": ["ied-1"], **(fep_md or {})}, "10.0.0.2"))
     fep.process(known)
 
     roots = []
@@ -195,6 +210,74 @@ def test_serial_dnp3_server_and_the_fep_polling_it_share_the_line():
 
     # the FEP's own downstream outstation stays on TCP
     assert fep.findtext("dnp3[@mode='server']/endpoint") == "10.0.0.2:20000"
+
+
+def test_upstream_endpoint_override_gives_the_client_tcp_not_the_server():
+    ied, fep = serial_chain(
+        SERIAL_IED, {"upstream-endpoints": {"ied-1": "10.68.127.4:2000"}}
+    )
+
+    assert serial_settings(ied.find("dnp3[@mode='server']"))["device"] == "/dev/ttySER0"
+    client = fep.find("dnp3[@mode='client']")
+    assert client.find("serial") is None
+    assert client.findtext("endpoint") == "10.68.127.4:2000"
+    assert client.find("master/input") is not None
+
+
+@pytest.mark.parametrize(
+    ("proto", "md", "expected"),
+    [
+        ("dnp3", SERIAL_IED, "10.68.127.4:20000"),
+        (
+            "modbus",
+            {
+                "modbus": {
+                    "serial": {"device": "/dev/ttyS1"},
+                    "devices": [{"type": "breaker", "name": "brkr-1"}],
+                }
+            },
+            "10.68.127.4:502",
+        ),
+    ],
+)
+def test_upstream_endpoint_without_port_uses_the_protocol_default(proto, md, expected):
+    _, fep = serial_chain(md, {"upstream-endpoints": {"ied-1": "10.68.127.4"}})
+
+    assert fep.findtext(f"{proto}[@mode='client']/endpoint") == expected
+
+
+def test_no_upstream_endpoint_override_keeps_the_serial_client():
+    _, fep = serial_chain(SERIAL_IED, {"upstream-endpoints": {}})
+
+    client = fep.find("dnp3[@mode='client']")
+    assert client.find("endpoint") is None
+    assert serial_settings(client)["device"] == "/dev/ttySER1"
+
+
+@pytest.mark.parametrize(
+    ("endpoints", "error"),
+    [
+        ({"ied-2": "10.0.0.9:2000"}, "ied-2, which is not in its upstream"),
+        ({"ied-1": "10.0.0.9:port"}, "invalid port"),
+        ({"ied-1": 2000}, "ied-1: Input should be a valid string"),
+        ({"ied-1": "not a host:2000"}, "invalid host 'not a host'"),
+        (
+            {"ied-1": "[invalid::host]:2000"},
+            "invalid IPv6 address 'invalid::host'",
+        ),
+    ],
+)
+def test_invalid_upstream_endpoints_are_rejected(endpoints, error):
+    with pytest.raises(ValueError, match=error):
+        serial_chain(SERIAL_IED, {"upstream-endpoints": endpoints})
+
+
+def test_null_upstream_endpoints_is_rejected():
+    with pytest.raises(
+        ValueError,
+        match=r"rtu-1.*invalid upstream-endpoints.*expected a mapping, got null",
+    ):
+        serial_chain(SERIAL_IED, {"upstream-endpoints": None})
 
 
 def test_serial_modbus_client_defaults_to_the_server_device():
@@ -269,3 +352,20 @@ def test_readme_serial_example():
     assert serial_settings(client)["device"] == "/dev/ttySER0"
     assert serial_settings(client)["baud-rate"] == "9600"
     assert config.root.findtext("dnp3[@mode='server']/endpoint") == "10.0.0.2:20000"
+
+
+def test_readme_serial_converter_example():
+    (example,) = readme_yaml(
+        Path(__file__).parents[1] / "README.md", "Serial converter example"
+    )
+    ied_md, rtu_md = (host["metadata"] for host in example["hosts"])
+    ied = FieldDeviceServer(node("ST27-ied", ied_md, "10.0.0.1"))
+    ied.process({})
+    known = {"ST27-ied": ied}
+    rtu = FEP(node("ST27-rtu", rtu_md, "10.0.0.2"))
+    rtu.process(known)
+    config = Config()
+    config.init_xml_root()
+    rtu.configure(config, known)
+
+    assert config.root.findtext("dnp3[@mode='client']/endpoint") == "10.68.127.4:20001"

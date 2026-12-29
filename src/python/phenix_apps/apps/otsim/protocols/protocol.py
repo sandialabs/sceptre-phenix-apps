@@ -3,7 +3,7 @@ from collections.abc import Callable
 from typing import Literal
 
 import lxml.etree as ET
-from pydantic import Field, PositiveInt
+from pydantic import Field, PositiveInt, RootModel
 
 from phenix_apps.common import utils
 from phenix_apps.common.metadata import FilePath, MetadataBlock, parse_metadata
@@ -22,11 +22,54 @@ class SerialSettings(MetadataBlock):
     parity: Literal["none", "even", "odd"] = "none"
 
 
+class UpstreamEndpoints(RootModel[dict[str, str]]):
+    """`upstream-endpoints` FEP metadata: upstream hostname to `host[:port]`."""
+
+
+Endpoint = tuple[str, int | None]
+
+
+def parse_upstream_endpoints(
+    md: dict, hostname: str, upstream: list[str]
+) -> dict[str, Endpoint]:
+    """The FEP's per-upstream endpoint overrides, each as (host, port or None)."""
+    if "upstream-endpoints" not in md:
+        return {}
+    raw = md["upstream-endpoints"]
+    if raw is None:
+        raise ValueError(
+            f"'{hostname}' has invalid upstream-endpoints: expected a mapping, got null"
+        )
+
+    parsed = parse_metadata(
+        UpstreamEndpoints, raw, hostname, "ot-sim upstream-endpoints on host"
+    ).root
+
+    unknown = sorted(set(parsed) - set(upstream))
+    if unknown:
+        raise ValueError(
+            f"'{hostname}' sets upstream-endpoints for {', '.join(unknown)}, "
+            f"which {'is' if len(unknown) == 1 else 'are'} not in its upstream "
+            f"({', '.join(upstream) or 'none'})"
+        )
+
+    endpoints = {}
+    for name, value in parsed.items():
+        try:
+            endpoints[name] = utils.split_host_port(value)
+        except ValueError as ex:
+            raise ValueError(
+                f"'{hostname}' has an invalid upstream-endpoints entry for "
+                f"'{name}': {ex}"
+            ) from None
+    return endpoints
+
+
 class Protocol:
     def __init__(self, name):
         self.name = name
 
-    def init_xml_root(self, mode, node, name):
+    def init_xml_root(self, mode, node, name, endpoint=None):
         raise NotImplementedError(
             f"init_xml_root not implemented for {self.name} protocol"
         )
@@ -67,10 +110,19 @@ def add_transport(
     protocol: str,
     default_port: int,
     stop_bits: Callable[[int], str],
+    endpoint: Endpoint | None = None,
 ) -> None:
     """Add the `<endpoint>` or `<serial>` element that `node`'s server (and a
     client polling it) uses. ot-sim initializes a channel for each of the two it
-    finds, so exactly one is written."""
+    finds, so exactly one is written. A client given `endpoint` (an FEP's
+    upstream-endpoints override) connects there over TCP instead."""
+    if mode == "client" and endpoint is not None:
+        host, port = endpoint
+        if ":" in host:
+            host = f"[{host}]"
+        ET.SubElement(root, "endpoint").text = f"{host}:{port or default_port}"
+        return
+
     serial = resolve_serial(node, protocol)
     if serial is None:
         ip, port = resolve_endpoint(node, protocol, default_port)

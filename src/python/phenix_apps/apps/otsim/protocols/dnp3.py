@@ -38,11 +38,13 @@ class DNP3(Protocol):
 
         self.addrs = dict.fromkeys(POINT_KINDS.values(), 0)
 
-    def init_xml_root(self, mode, node, name="dnp3-outstation"):
+    def init_xml_root(self, mode, node, name="dnp3-outstation", endpoint=None):
         self.mode = mode
 
         self.root = ET.Element("dnp3", {"name": name, "mode": mode})
-        add_transport(self.root, mode, node, "dnp3", 20000, STOP_BITS.__getitem__)
+        add_transport(
+            self.root, mode, node, "dnp3", 20000, STOP_BITS.__getitem__, endpoint
+        )
 
     def init_master_xml(self, scan_rate=None, name="dnp3-master"):
         self.master = ET.SubElement(self.root, "master", {"name": name})
