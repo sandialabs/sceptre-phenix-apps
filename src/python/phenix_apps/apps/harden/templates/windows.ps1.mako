@@ -7,6 +7,9 @@ $phenix = Get-Item -Path 'HKLM:\Software\phenix' -ErrorAction SilentlyContinue
 if (-not $phenix -or $phenix.GetValue('startup') -ne 'done') { exit }
 
 $result = 'C:\phenix\harden.result'
+# Windows logs the text of this script and the arguments of its cmdlets, so the passwords
+# are in a file next to it (base64, a line per account) and go to no cmdlet as plain text.
+$password_file = [IO.Path]::ChangeExtension($PSCommandPath, 'txt')
 
 try {
     # The WinNT provider works on every Windows build; Set-LocalUser does not.
@@ -32,17 +35,21 @@ try {
 % endfor
 % endif
 
-% for name, password in users.items():
+    $passwords = foreach ($line in [IO.File]::ReadAllLines($password_file)) {
+        [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))
+    }
+
+% for index, name in enumerate(users):
     if (-not $users.ContainsKey('${name}')) {
         throw "no local user ${name}"
     }
-    $password = '${password}'
+    $password = @($passwords)[${index}]
     $users['${name}'].SetPassword($password)
     $users['${name}'].SetInfo()
     Write-Output 'set password: ${name}'
 % if autologon == "keep":
     if ($autoIsLocal -and $autoUser -ieq '${name}') {
-        Set-ItemProperty -Path $winlogon -Name DefaultPassword -Value $password
+        [Microsoft.Win32.Registry]::SetValue($winlogon.Replace('HKLM:', 'HKEY_LOCAL_MACHINE'), 'DefaultPassword', $password)
         Write-Output 'updated autologon password: ${name}'
     }
 % endif
@@ -83,5 +90,6 @@ try {
     Set-Content -Path $result -Value $line
     Write-Output $line
 } finally {
+    [IO.File]::Delete($password_file)
     Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
 }

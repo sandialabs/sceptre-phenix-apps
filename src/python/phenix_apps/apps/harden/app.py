@@ -4,6 +4,7 @@ In pre-start this app gives each hardenable VM its own self-deleting script
 to set passwords, remove accounts, and close root and empty-password SSH logins.
 """
 
+from base64 import b64encode
 from pathlib import Path, PurePosixPath
 from typing import Final, cast
 
@@ -78,6 +79,8 @@ class Harden(AppBase):
             return
 
         self.harden_dir.mkdir(parents=True, exist_ok=True)
+        # Every file in it holds passwords and gets its own mode only after it is written.
+        self.harden_dir.chmod(0o700)
 
         for plan in plans:
             script = self.render_script(plan)
@@ -90,6 +93,16 @@ class Harden(AppBase):
                     "description": f"{self.name} startup script",
                 },
             )
+            if plan.windows:
+                self.add_inject(
+                    plan.hostname,
+                    {
+                        "src": str(self.write_passwords(plan)),
+                        "dst": str(WINDOWS_SCRIPT.with_suffix(".txt")),
+                        "permissions": "0600",
+                        "description": f"{self.name} passwords",
+                    },
+                )
             logger.info(f"{self.name}: {plan.hostname} is hardened at boot")
 
         self.write_credentials(plans)
@@ -259,7 +272,7 @@ class Harden(AppBase):
                 "windows.ps1.mako",
                 str(path),
                 hostname=plan.hostname,
-                users={n: p.replace("'", "''") for n, p in plan.users.items()},
+                users=list(plan.users),
                 remove_users=plan.remove_users,
                 autologon=plan.autologon,
             )
@@ -273,6 +286,15 @@ class Harden(AppBase):
                 ssh=plan.ssh,
             )
 
+        path.chmod(0o600)
+        return path
+
+    def write_passwords(self, plan: HostPlan) -> Path:
+        """The passwords the Windows script reads, in the order of its users."""
+
+        path = utils.safe_join(self.harden_dir, f"{plan.hostname}.txt")
+        lines = [b64encode(p.encode()).decode() + "\n" for p in plan.users.values()]
+        path.write_text("".join(lines))
         path.chmod(0o600)
         return path
 
