@@ -306,7 +306,8 @@ def test_pre_start_gwbk_injects_backup_verbatim(mock_app, tmp_path):
     mock_app.pre_start()
 
     injects = [c.kwargs["inject"] for c in mock_app.add_inject.call_args_list]
-    assert injects[0] == {"src": str(backup), "dst": "/restore.gwbk"}
+    assert injects[0]["src"] == str(backup)
+    assert injects[0]["dst"] == "/restore.gwbk"
     assert injects[1]["dst"] == GUEST_BOOT_SCRIPT_DST
     assert len(injects) == 2
 
@@ -772,7 +773,8 @@ def test_linux_gwbk_is_staged_for_the_boot_script(mock_app, tmp_path):
     mock_app.pre_start()
 
     injects = [c.kwargs["inject"] for c in mock_app.add_inject.call_args_list]
-    assert injects[0] == {"src": str(backup), "dst": "/restore.gwbk"}
+    assert injects[0]["src"] == str(backup)
+    assert injects[0]["dst"] == "/restore.gwbk"
     assert injects[1]["dst"] == "/etc/phenix/startup/98-ignition.sh"
     assert len(injects) == 2
 

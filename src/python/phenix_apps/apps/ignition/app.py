@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, IPvAnyAddress, field_validator, model_val
 
 from phenix_apps.apps import AppBase
 from phenix_apps.apps.ignition.redundancy import (
+    WEB_PORT,
     IgnitionMetadata,
     ManagedGateway,
     boot_settings,
@@ -69,6 +70,8 @@ DIAGNOSTICS: Final[dict[str, str]] = {
 
 # gwbk staging path on both guest OSes (drive-relative on Windows)
 GUEST_GWBK_DST: Final[str] = "/restore.gwbk"
+# marks the restores this app injected; their source is a user path, like a user's own
+GWBK_INJECT_DESCRIPTION: Final[str] = "ignition app gwbk restore"
 
 
 @dataclass(frozen=True)
@@ -509,7 +512,7 @@ class Ignition(AppBase):
         gateways = self.extract_nodes_type(GATEWAY_TYPE)
         redundancy = self._prepare_redundancy(gateways)
         self._mirror_boot(redundancy)
-        self._drop_previous_injects([gateway.hostname for gateway in gateways])
+        self._drop_previous_injects()
         rtu_tags: dict[str, list[str]] = {}
         perspective_gateways: dict[str, PerspectiveConfig] = {}
         for gateway in gateways:
@@ -542,11 +545,11 @@ class Ignition(AppBase):
             self._inject_redundancy(item, rtu_tags.get(item.hostname, []))
 
         for client in self.extract_nodes_type(PERSPECTIVE_TYPE):
-            self._configure_perspective_client(client, perspective_gateways)
+            self._configure_perspective_client(client, perspective_gateways, redundancy)
 
         logger.info(f"Started user application: {self.name}")
 
-    def _drop_previous_injects(self, gateways: list[str]) -> None:
+    def _drop_previous_injects(self) -> None:
         """Remove what this app injected on an earlier start.
 
         phenix saves injections with the experiment, so files for a role or
@@ -556,12 +559,11 @@ class Ignition(AppBase):
             injects = node.get("injections")
             if not injects:
                 continue
-            is_gateway = node.general.hostname in gateways
             node["injections"] = [
                 inject
                 for inject in injects
                 if not Path(inject.src).is_relative_to(self.app_dir)
-                and not (is_gateway and inject.dst == GUEST_GWBK_DST)
+                and inject.get("description") != GWBK_INJECT_DESCRIPTION
             ]
 
     def _prepare_redundancy(self, gateways) -> dict[str, ManagedGateway]:
@@ -688,6 +690,7 @@ class Ignition(AppBase):
                 inject={
                     "src": cfg.gwbk,
                     "dst": GUEST_GWBK_DST,
+                    "description": GWBK_INJECT_DESCRIPTION,
                 },
             )
         else:
@@ -709,8 +712,9 @@ class Ignition(AppBase):
                     hostname, host_dir, layout, cfg.perspective, devices
                 )
                 if cfg.perspective.open_client:
+                    web_port = paired.web_port if paired else WEB_PORT
                     url = (
-                        "http://localhost:8088/data/perspective/client/"
+                        f"http://localhost:{web_port}/data/perspective/client/"
                         f"{cfg.perspective.project}"
                     )
                     self._inject_open_client_script(hostname, host_dir, layout, url)
@@ -1045,7 +1049,10 @@ class Ignition(AppBase):
             json.dump(resource, f, indent=2)
 
     def _configure_perspective_client(
-        self, client, gateways: dict[str, PerspectiveConfig]
+        self,
+        client,
+        gateways: dict[str, PerspectiveConfig],
+        redundancy: dict[str, ManagedGateway],
     ) -> None:
         hostname = client.hostname
         cfg = PerspectiveClientConfig(**client.metadata)
@@ -1081,8 +1088,11 @@ class Ignition(AppBase):
         host_dir = Path(self.app_dir, hostname)
         host_dir.mkdir(parents=True, exist_ok=True)
 
+        paired = redundancy.get(gw_hostname)
+        web_port = paired.web_port if paired else WEB_PORT
         url = (
-            f"http://{ip}:8088/data/perspective/client/{gateways[gw_hostname].project}"
+            f"http://{ip}:{web_port}/data/perspective/client/"
+            f"{gateways[gw_hostname].project}"
         )
         self._inject_open_client_script(hostname, host_dir, layout, url)
 

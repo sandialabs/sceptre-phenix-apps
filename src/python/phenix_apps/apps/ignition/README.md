@@ -82,7 +82,7 @@ a host (see [Redundancy](#redundancy)).
 | `master_interface` | only addressed interface | Topology interface the backup connects to. Required when the master has more than one addressed interface. |
 | `backup_interface` | only addressed interface | Same, for the backup.                                 |
 | `port`             | `8060`     | Gateway Network TLS port on both gateways.                          |
-| `web_port`         | `8088`     | Gateway HTTP port on both gateways, used to check their state.      |
+| `web_port`         | `8088`     | HTTP port both gateways listen on, used to check their state and open the HMI. |
 | `timeout`          | `900`      | Seconds each gateway has to finish setup, counted from its own boot. Setup restarts both gateways, so keep this generous. |
 | `poll_interval`    | `2`        | Seconds between checks.                                             |
 | `request_timeout`  | `5`        | Seconds before one network request is given up.                     |
@@ -256,7 +256,8 @@ setting. Start VMs that are started by hand within `timeout` of each other.
 
 Each gateway logs its setup to `C:\phenix\phenix-startup.log` in the VM, ending with `ready` or
 the step that failed and why. phenix does not wait for setup or report its result. A backup
-that never synchronized is left as an independent gateway.
+not confirmed to be synchronized is left as an independent gateway. If even that fails, its
+gateway service is left stopped, and rebooting the VM runs setup again.
 
 ## REST API
 

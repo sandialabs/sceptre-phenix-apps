@@ -426,7 +426,9 @@ function Invoke-PhenixRedundancy(
     try {
         $previous = Read-PhenixStatus
         if ($previous -and $previous.run_id -eq $Desired.run_id) {
-            if ($previous.status -in @('ready', 'failed')) {
+            # A failed backup still in its role was not undone, so setup runs again instead.
+            $undone = $previous.status -eq 'failed' -and -not ($isBackup -and (Get-PhenixRole $Data) -eq 'Backup')
+            if ($previous.status -eq 'ready' -or $undone) {
                 $outcome = $previous.status
                 if ($previous.error) { $outcome = 'failed at {0}: {1}' -f $previous.step, $previous.error }
                 Write-PhenixLog ('setup already ran for this experiment start: ' + $outcome)
@@ -434,6 +436,7 @@ function Invoke-PhenixRedundancy(
                 return
             }
             $result.join_wait = $previous.join_wait
+            if ($isBackup -and $result.join_wait) { Stop-PhenixIgnition $deadline }
         }
         Write-PhenixLog ('setting up as the {0} of {1}' -f $Desired.role, $Desired.peer)
         Write-PhenixStatus $result
@@ -570,8 +573,7 @@ function Invoke-PhenixRedundancy(
                 }
                 $step = 'tag-sync'
                 $missing = @(Get-PhenixMissingTags $Data $expected)
-                $synchronized = $missing.Count -eq 0
-                if (-not $synchronized) {
+                if ($missing.Count -gt 0) {
                     $waiting = 'missing {0} of {1} RTU tags, such as {2}' -f $missing.Count, $expected.Count, $missing[0]
                     Start-Sleep -Seconds $Desired.poll_interval
                     continue
@@ -587,6 +589,8 @@ function Invoke-PhenixRedundancy(
                     continue
                 }
                 if ($Desired.uuid -and (Get-PhenixIdentity $Data) -ne $Desired.uuid) { continue }
+                # Any restart can lose tags, so only a check that no restart follows counts.
+                $synchronized = $true
                 break
             } catch [NotSupportedException] { throw }
             catch { $waiting = $_.Exception.Message }
@@ -605,23 +609,30 @@ function Invoke-PhenixRedundancy(
         Write-PhenixLog ('failed at {0}: {1}' -f $step, $result.error)
         # Only reported as failed once undone, so a reboot before then resumes setup.
         try { Write-PhenixStatus $result } catch { Write-PhenixLog $_.Exception.Message }
-        for ($attempt = 1; $isBackup -and $attempt -le 3; $attempt++) {
+        # Left as a backup it would go Active and later overwrite the master's tags.
+        $safe = $synchronized -or -not $isBackup
+        for ($attempt = 1; -not $safe -and $attempt -le 3; $attempt++) {
             try {
-                if ($synchronized) {
-                    Stop-PhenixIgnition ([DateTime]::UtcNow.AddMinutes(5))
-                    Set-PhenixRedundancySettings $Data $Desired $result.join_wait
-                } elseif ((Get-PhenixRole $Data) -eq 'Backup') {
-                    # Left as a backup it would go Active and later overwrite the master's tags.
+                if ((Get-PhenixRole $Data) -eq 'Backup') {
                     Stop-PhenixIgnition ([DateTime]::UtcNow.AddMinutes(5))
                     Set-PhenixStandalone $Data $result.join_wait
                     Write-PhenixLog 'left as an independent gateway'
                 }
-                break
+                $safe = $true
             } catch {
                 Write-PhenixLog ('rollback failed: ' + $_.Exception.Message)
                 if ($attempt -eq 3) { $result.error += '; rollback failed: ' + $_.Exception.Message }
                 Start-Sleep -Seconds 5
             }
+        }
+        if (-not $safe) {
+            # Not reported as failed, so the next boot runs setup again.
+            $result.waiting = 'the backup must stay stopped until a reboot retries setup: ' + $result.error
+            Write-PhenixLog $result.waiting
+            try { Stop-PhenixIgnition ([DateTime]::UtcNow.AddMinutes(5)) }
+            catch { Write-PhenixLog ('gateway stop failed: ' + $_.Exception.Message) }
+            Write-PhenixStatus $result
+            return
         }
         try { Start-Service -Name Ignition }
         catch {

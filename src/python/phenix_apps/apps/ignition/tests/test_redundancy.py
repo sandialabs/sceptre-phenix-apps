@@ -280,8 +280,7 @@ def test_successive_starts_leave_no_injections_from_earlier_roles(
     seed_master(mock_app, mocker, hosts)
     nodes = attach_topology(mock_app, hosts)
     user = {"src": "/user/start.ps1", "dst": "/phenix/startup/user.ps1"}
-    old_restore = {"src": "/old/master.gwbk", "dst": "/restore.gwbk"}
-    nodes["OT-scada"].injections = [user, old_restore]
+    nodes["OT-scada"].injections = [user]
 
     def destinations(name):
         return [inject["dst"] for inject in nodes[name].injections]
@@ -289,7 +288,6 @@ def test_successive_starts_leave_no_injections_from_earlier_roles(
     mock_app.pre_start()
     first = destinations("OT-scada")
     assert "/phenix/startup/user.ps1" in first
-    assert "/restore.gwbk" not in first
     assert f"{WINDOWS.tag_dir}/tags.json" in first
     mock_app.pre_start()
     assert destinations("OT-scada") == first
@@ -303,6 +301,35 @@ def test_successive_starts_leave_no_injections_from_earlier_roles(
     mock_app.pre_start()
     assert not any("redundancy" in d for name in nodes for d in destinations(name))
     assert "/phenix/startup/user.ps1" in destinations("OT-scada")
+
+
+@pytest.mark.parametrize("paired", [False, True])
+def test_only_restores_the_app_injected_are_removed(mock_app, tmp_path, paired):
+    hosts = configure_app(mock_app)
+    if not paired:
+        mock_app.metadata = Box({})
+        hosts[0].metadata.api = True
+    nodes = attach_topology(mock_app, hosts)
+
+    def restores():
+        injects = nodes["OT-scada"].get("injections", [])
+        return [i["src"] for i in injects if i["dst"] == "/restore.gwbk"]
+
+    settings = hosts[0].metadata
+    gwbk = tmp_path / "master.gwbk"
+    gwbk.write_bytes(b"fixture")
+    hosts[0].metadata = Box({"type": "gateway", "gwbk": str(gwbk)})
+    mock_app.pre_start()
+    assert restores() == [str(gwbk)]
+    hosts[0].metadata = settings
+    mock_app.pre_start()
+    assert restores() == []
+
+    nodes["OT-scada"].injections.append(
+        {"src": "/user/own.gwbk", "dst": "/restore.gwbk"}
+    )
+    mock_app.pre_start()
+    assert restores() == ["/user/own.gwbk"]
 
 
 def start_with(app, nodes, **settings):
@@ -402,6 +429,36 @@ def test_backup_mirrors_master_perspective_launcher(
     assert b"'http://localhost:8088/data/perspective/client/nera'" in script
     assert b"Start-Process 'firefox.exe'" in script
     assert b"while ($status -ne '200')" in script
+
+
+def test_perspective_launchers_use_the_configured_web_port(mock_app, mocker):
+    hosts = configure_app(mock_app)
+    seed_master(mock_app, mocker, hosts)
+    mock_app.metadata = Box(metadata(web_port=9090))
+    client = Box(
+        {
+            "hostname": "hmi",
+            "metadata": {"type": "perspective"},
+            "topology": {"hardware": {"os_type": "windows"}},
+        }
+    )
+    mock_app.extract_nodes_type.side_effect = lambda role: (
+        hosts if role == "gateway" else [client]
+    )
+    mock_app.extract_node_ip.side_effect = None
+    mock_app.extract_node_ip.return_value = "192.0.2.1"
+
+    mock_app.pre_start()
+
+    scripts = {
+        call.kwargs["hostname"]: Path(call.kwargs["inject"]["src"]).read_text()
+        for call in mock_app.add_inject.call_args_list
+        if call.kwargs["inject"]["dst"].endswith("99-ignition-perspective.ps1")
+    }
+    path = ":9090/data/perspective/client/nera'"
+    assert f"'http://localhost{path}" in scripts["OT-scada"]
+    assert f"'http://localhost{path}" in scripts["OT-scada-backup"]
+    assert f"'http://192.0.2.1{path}" in scripts["hmi"]
 
 
 @pytest.mark.parametrize("restore", [False, True])
@@ -1021,6 +1078,54 @@ if((Setting 'redundancy.noderole') -ne 'Independent'){throw 'Backup that lost ta
         ),
         pytest.param(
             r"""
+$desired.timeout=2; Seed 3
+$script:onStart={if($script:starts -eq 2){Seed 1;$script:peer=$null}}
+Run
+if((Status).status -ne 'failed' -or (Status).step -ne 'master-active'){throw "$(Status)"}
+if((Setting 'redundancy.noderole') -ne 'Independent'){throw 'Backup kept its role without a fresh tag check'}
+""",
+            id="backup-that-loses-its-master-when-finalizing-becomes-independent",
+        ),
+        pytest.param(
+            r"""
+$desired.timeout=2; Seed 3
+$master=$script:peer; $script:peer=$null
+$standalone=${function:Set-PhenixStandalone}
+function Set-PhenixStandalone {throw 'file in use'}
+Run
+if((Setting 'redundancy.noderole') -ne 'Backup'){throw 'Rollback failure was not simulated'}
+if($script:service -ne 'Stopped' -or $script:starts){throw 'Unsafe backup was started'}
+if((Status).status -ne 'starting' -or (Status).error -notmatch 'rollback failed: file in use'){throw "$(Status)"}
+
+# the service starts by itself at boot
+$script:service='Running'
+Run
+if($script:service -ne 'Stopped' -or $script:starts){throw 'Unsafe backup was started after a reboot'}
+
+${function:Set-PhenixStandalone}=$standalone
+$script:service='Running'
+Run
+if((Status).status -ne 'failed' -or (Setting 'redundancy.noderole') -ne 'Independent'){throw "$(Status)"}
+if((Setting 'redundancy.joinwaittime') -ne '45000'){throw 'Join wait was not restored'}
+if($script:service -ne 'Running'){throw 'Independent gateway left stopped'}
+""",
+            id="backup-that-cannot-be-rolled-back-stays-stopped-until-retried",
+        ),
+        pytest.param(
+            r"""
+$script:service='Stopped'
+Set-PhenixRedundancySettings $root $desired 60000
+Write-PhenixStatus @{run_id='current';status='failed';join_wait=45000}
+$script:peer=$null; $script:onPoll={if($script:service -eq 'Running'){throw 'Unsafe backup was started'}}
+$desired.timeout=2
+Run
+if((Setting 'redundancy.noderole') -ne 'Independent'){throw 'Failed backup kept its role'}
+if(($script:log -join ',') -ne 'start:'){throw "$($script:log)"}
+""",
+            id="failed-backup-still-in-its-role-is-not-just-started",
+        ),
+        pytest.param(
+            r"""
 $script:service='Stopped'; Seed 3
 Run
 if((Status).status -ne 'ready'){throw (Status).error}
@@ -1193,21 +1298,34 @@ if(($script:calls -join ',') -ne 'stop'){{throw "Unreadable status: $($script:ca
     assert output.endswith("OK")
 
 
+@pytest.mark.parametrize(
+    ("role", "started"),
+    [(None, True), ("Independent", True), ("Master", True), ("Backup", False)],
+)
 def test_windows_gateway_is_started_when_setup_cannot_run(
-    powershell, mock_app, tmp_path
+    powershell, mock_app, tmp_path, role, started
 ):
     configure_app(mock_app)
     mock_app.pre_start()
     directory = mock_app.app_dir / "OT-scada"
     setup = (directory / "99-ignition-redundancy.ps1").read_text()
     script = tmp_path / "setup.ps1"
+    settings = tmp_path / "redundancy.xml"
+    data = "C:\\Program Files\\Inductive Automation\\Ignition\\data\\"
+    assert data in setup
+    setup = setup.replace(data, f"{tmp_path}/")
     script.write_text(setup.replace("C:\\phenix\\", f"{tmp_path}/missing/"))
+    if role:
+        settings.write_text(
+            f'<properties><entry key="redundancy.noderole">{role}</entry></properties>'
+        )
     output = run_powershell(
         powershell,
         rf"""
 function Start-Service {{$script:started=$true}}
 try {{ . '{script}' }} catch {{ $script:failed=$true }}
-if(-not $script:failed -or -not $script:started){{throw 'Gateway left stopped'}}
+if(-not $script:failed){{throw 'Failure was hidden'}}
+if([bool]$script:started -ne ${str(started).lower()}){{throw "Started: $script:started"}}
 'OK'
 """,
         tmp_path,

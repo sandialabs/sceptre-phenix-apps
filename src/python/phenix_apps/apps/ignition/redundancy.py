@@ -2,13 +2,16 @@
 
 import copy
 from ipaddress import IPv4Address, IPv6Address, ip_address
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 from uuid import UUID, uuid4
 
 from box import Box
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from phenix_apps.common.metadata import Hostname, Interface, MetadataBlock
+
+# Ignition's default HTTP port
+WEB_PORT: Final[int] = 8088
 
 
 class RedundancyPair(MetadataBlock):
@@ -20,7 +23,7 @@ class RedundancyPair(MetadataBlock):
     timeout: Annotated[int, Field(ge=1)] = 900
     poll_interval: Annotated[int, Field(ge=1)] = 2
     request_timeout: Annotated[int, Field(ge=1)] = 5
-    web_port: Annotated[int, Field(ge=1, le=65535)] = 8088
+    web_port: Annotated[int, Field(ge=1, le=65535)] = WEB_PORT
 
 
 class IgnitionMetadata(MetadataBlock):
@@ -51,7 +54,7 @@ class ManagedGateway(BaseModel):
     timeout: Annotated[int, Field(ge=1)] = 900
     poll_interval: Annotated[int, Field(ge=1)] = 2
     request_timeout: Annotated[int, Field(ge=1)] = 5
-    web_port: Annotated[int, Field(ge=1, le=65535)] = 8088
+    web_port: Annotated[int, Field(ge=1, le=65535)] = WEB_PORT
     run_id: UUID = Field(default_factory=uuid4)
     # Gateway Network identities; images are cloned, so the guest's own may repeat
     uuid: UUID | None = None
