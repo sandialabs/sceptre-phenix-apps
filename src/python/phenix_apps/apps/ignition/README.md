@@ -15,6 +15,8 @@ viewing data and sending commands.
 issue analog-output setpoint or binary CROB commands.
 * With `historian`, Ignition's native SQL Historian records OPC tag changes to an
 existing PostgreSQL database using passwordless authentication.
+* With `redundancy`, two Windows gateways are paired as an Ignition master and backup
+(see [Redundancy](#redundancy)).
 
 Alternatively, if `gwbk` points at a hand-authored gateway backup, the app injects it
 untouched and the boot script stages it for the gateway to restore on its next start.
@@ -67,6 +69,23 @@ spec:
               type: perspective     # dedicated HMI desktop (optional)
               # connected_gateway: OT-scada   # only needed with >1 HMI gateway
 ```
+
+### App metadata: `redundancy`
+
+Optional list of redundant gateway pairs, set in the app's own `metadata` rather than under
+a host (see [Redundancy](#redundancy)).
+
+| Option             | Default    | Description                                                         |
+|--------------------|------------|---------------------------------------------------------------------|
+| `master`           | (required) | Hostname of the gateway that holds the configuration.               |
+| `backup`           | (required) | Hostname of the standby gateway. A host can only be in one pair.    |
+| `master_interface` | only addressed interface | Topology interface the backup connects to. Required when the master has more than one addressed interface. |
+| `backup_interface` | only addressed interface | Same, for the backup.                                 |
+| `port`             | `8060`     | Gateway Network TLS port on both gateways.                          |
+| `web_port`         | `8088`     | HTTP port both gateways listen on, used to check their state and open the HMI. |
+| `timeout`          | `900`      | Seconds each gateway has to finish setup, counted from its own boot. Setup restarts both gateways, so keep this generous. |
+| `poll_interval`    | `2`        | Seconds between checks.                                             |
+| `request_timeout`  | `5`        | Seconds before one network request is given up.                     |
 
 ### `type: gateway`
 
@@ -185,6 +204,60 @@ It records changes observed by Ignition, not every physical transition between p
 Either historian or Perspective enables one shared discovery seed. Existing OPC tags
 receive history-only merges; unrelated settings are preserved and failed updates are
 reported and retried. Folders, memory/expression tags, and `_TagSync_` are excluded.
+
+## Redundancy
+
+`redundancy` pairs two Windows gateways as a master and a cold standby backup. Configure
+the master as usual and leave the backup with only its `type`; the backup receives its
+devices, tags, projects, and historian settings by synchronizing with the master.
+
+```yaml
+- name: ignition
+  metadata:
+    redundancy:
+      - master: OT-scada
+        backup: OT-scada-backup
+        # master_interface: eth0   # only needed with >1 addressed interface
+        # backup_interface: eth0
+  hosts:
+    - hostname: OT-scada
+      metadata:
+        type: gateway
+        connected_rtus: [rtu-1, rtu-2]
+        perspective: true
+    - hostname: OT-scada-backup
+      metadata:
+        type: gateway              # everything else comes from the master
+```
+
+### Setup
+
+Setup runs in the guests, once per experiment start:
+* Each gateway is assigned a new Gateway Network UUID, so clones of one image do not
+clash. A master restored from `gwbk` keeps its own.
+* The backup's gateway service stays stopped until the master is active, so an empty
+backup cannot overwrite the master's tags.
+* The gateways approve each other's certificates, and Windows firewall rules allow the
+peer's address.
+* Both gateways must end up with every RTU tag the app generated for the master. Extra
+tags are fine. Tags from a `gwbk` or from discovered RTUs are not checked.
+
+A gateway rebooted later in the exercise does not repeat setup; it only starts, restoring
+its assigned UUID if that changed. Ignition's own redundancy handles failover.
+
+With `perspective.open_client`, the backup also opens the HMI at boot, from its own gateway.
+
+### Delayed gateways
+
+If the master has a `delay` or `do_not_boot` in the topology, its backup is given the same
+setting. Start VMs that are started by hand within `timeout` of each other.
+
+### Checking the result
+
+Each gateway logs its setup to `C:\phenix\phenix-startup.log` in the VM, ending with `ready` or
+the step that failed and why. phenix does not wait for setup or report its result. A backup
+not confirmed to be synchronized is left as an independent gateway. If even that fails, its
+gateway service is left stopped, and rebooting the VM runs setup again.
 
 ## REST API
 
@@ -318,8 +391,8 @@ uses WebDev's HTTPS requirement on POST and requires gateway TLS configuration.
 
 The boot script stops the gateway service if it is running, moves a staged `gwbk` into the
 data tree as a timestamped `__restore_<millis>.gwbk` (which the gateway applies on its next
-start), and starts the service. It does not care whether the service is set to start on
-its own.
+start), and starts the service. For a redundant gateway, `99-ignition-redundancy.ps1` starts
+it instead. It does not care whether the service is set to start on its own.
 
 ## Testing
 
@@ -357,6 +430,9 @@ PHENIX_LOG_FILE="" phenix-app-ignition pre-start --dry-run < phenix_apps/apps/ig
 
 * Expects a commissioned gateway installed under `C:\Program Files\Inductive Automation\Ignition`
   and registered as the `Ignition` service.
+* `redundancy` also requires a license that allows it (or an active trial), synchronized
+  clocks, a Gateway Network `securityPolicy` of `ApprovedOnly`, and gateways that already
+  listen on `port` and `web_port`. Any router ACLs must let the backup reach the RTUs.
 
 #### Linux gateways
 

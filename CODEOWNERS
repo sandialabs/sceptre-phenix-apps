@@ -64,6 +64,9 @@
 /src/python/phenix_apps/apps/harden/        @nblair2
 /src/python/phenix_apps/apps/helics/        @activeshadow @glattercj @Astarry
 /src/python/phenix_apps/apps/ignition/      @nblair2
+/src/python/phenix_apps/apps/ignition/redundancy.py @bw1lson @nblair2
+/src/python/phenix_apps/apps/ignition/templates/*redundancy* @bw1lson @nblair2
+/src/python/phenix_apps/apps/ignition/tests/test_redundancy.py @bw1lson @nblair2
 /src/python/phenix_apps/apps/mgmt_tap/      @mgaliar @cmulk
 /src/python/phenix_apps/apps/nsm/           @adamsrnmsu
 /src/python/phenix_apps/apps/otsim/         @activeshadow @cmulk @glattercj @nblair2

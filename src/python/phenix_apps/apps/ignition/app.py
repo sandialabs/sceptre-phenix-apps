@@ -1,6 +1,8 @@
+import copy
 import json
 import re
 import shutil
+from base64 import b64encode
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -12,9 +14,19 @@ from uuid import uuid4
 from pydantic import BaseModel, Field, IPvAnyAddress, field_validator, model_validator
 
 from phenix_apps.apps import AppBase
+from phenix_apps.apps.ignition.redundancy import (
+    WEB_PORT,
+    IgnitionMetadata,
+    ManagedGateway,
+    boot_settings,
+    mirror_boot,
+    resolve_pairs,
+    set_boot,
+)
 from phenix_apps.apps.otsim.points import OutstationPoint, Outstations
 from phenix_apps.common import utils
 from phenix_apps.common.logger import logger
+from phenix_apps.common.metadata import parse_metadata
 
 # Templates
 TEMPLATES_DIR: Final[Path] = Path(Path(__file__).parent, "templates")
@@ -58,6 +70,8 @@ DIAGNOSTICS: Final[dict[str, str]] = {
 
 # gwbk staging path on both guest OSes (drive-relative on Windows)
 GUEST_GWBK_DST: Final[str] = "/restore.gwbk"
+# marks the restores this app injected; their source is a user path, like a user's own
+GWBK_INJECT_DESCRIPTION: Final[str] = "ignition app gwbk restore"
 
 
 @dataclass(frozen=True)
@@ -463,6 +477,16 @@ def diagnostics_tag_folder(device: str) -> dict[str, Any]:
     }
 
 
+def opc_item_paths(tags: list[dict[str, Any]]) -> list[str]:
+    """The OPC item path of every tag in a tag tree."""
+    paths = []
+    for tag in tags:
+        if "opcItemPath" in tag:
+            paths.append(tag["opcItemPath"])
+        paths += opc_item_paths(tag.get("tags", []))
+    return paths
+
+
 def tag_sync_tag(mapped_devices: list[str], history: dict[str, Any] | None) -> dict:
     """The expression tag whose event script discovers the points of every
     device not in `mapped_devices` and imports them under their DNP3 names."""
@@ -485,18 +509,157 @@ class Ignition(AppBase):
     def pre_start(self) -> None:
         logger.info(f"Starting user application: {self.name}")
 
+        gateways = self.extract_nodes_type(GATEWAY_TYPE)
+        redundancy = self._prepare_redundancy(gateways)
+        self._mirror_boot(redundancy)
+        self._drop_previous_injects()
+        rtu_tags: dict[str, list[str]] = {}
         perspective_gateways: dict[str, PerspectiveConfig] = {}
-        for gateway in self.extract_nodes_type(GATEWAY_TYPE):
-            cfg = self._configure_gateway(gateway)
+        for gateway in gateways:
+            paired = redundancy.get(gateway.hostname)
+            cfg = self._configure_gateway(gateway, paired=paired)
             if cfg and cfg.perspective:
                 perspective_gateways[gateway.hostname] = cfg.perspective
+            if (
+                paired
+                and cfg
+                and not cfg.gwbk
+                and (cfg.perspective or cfg.historian or cfg.api)
+            ):
+                seed = Path(self.app_dir, gateway.hostname, "tags", "tags.json")
+                paths = opc_item_paths(json.loads(seed.read_text()))
+                rtu_tags[paired.hostname] = rtu_tags[paired.peer] = paths
+
+        for item in redundancy.values():
+            perspective = perspective_gateways.get(item.peer)
+            if item.role == "Backup" and perspective and perspective.open_client:
+                self.add_inject(
+                    hostname=item.hostname,
+                    inject={
+                        "src": Path(
+                            self.app_dir, item.peer, "99-ignition-perspective.ps1"
+                        ).as_posix(),
+                        "dst": WINDOWS.script_dst("99-ignition-perspective", user=True),
+                    },
+                )
+            self._inject_redundancy(item, rtu_tags.get(item.hostname, []))
 
         for client in self.extract_nodes_type(PERSPECTIVE_TYPE):
-            self._configure_perspective_client(client, perspective_gateways)
+            self._configure_perspective_client(client, perspective_gateways, redundancy)
 
         logger.info(f"Started user application: {self.name}")
 
-    def _configure_gateway(self, gateway) -> IgnitionHostConfig | None:
+    def _drop_previous_injects(self) -> None:
+        """Remove what this app injected on an earlier start.
+
+        phenix saves injections with the experiment, so files for a role or
+        option a host no longer has would otherwise still be delivered.
+        """
+        for node in self.experiment.spec.topology.nodes:
+            injects = node.get("injections")
+            if not injects:
+                continue
+            node["injections"] = [
+                inject
+                for inject in injects
+                if not Path(inject.src).is_relative_to(self.app_dir)
+                and inject.get("description") != GWBK_INJECT_DESCRIPTION
+            ]
+
+    def _prepare_redundancy(self, gateways) -> dict[str, ManagedGateway]:
+        config = parse_metadata(IgnitionMetadata, self.metadata, self.name, "app")
+        by_name = {host.hostname: host for host in gateways}
+        desired = resolve_pairs(config, by_name)
+        for pair in config.redundancy:
+            backup = IgnitionHostConfig(**by_name[pair.backup].metadata)
+            if (
+                backup.gwbk
+                or backup.connected_rtus
+                or backup.perspective
+                or backup.api
+                or backup.historian
+            ):
+                raise ValueError(
+                    f"ignition redundancy backup '{pair.backup}' must not have "
+                    "gwbk, connected_rtus, perspective, api, or historian; "
+                    "configure the master and let native redundancy synchronize"
+                )
+            if by_name[pair.master].metadata.get("gwbk"):
+                # other gateways may already have approved the restored identity
+                desired[pair.master].uuid = None
+        return desired
+
+    def _mirror_boot(self, redundancy: dict[str, ManagedGateway]) -> None:
+        """Start each backup when its master starts, so neither waits in vain.
+
+        phenix saves the changed topology with the experiment, so the backup's own
+        settings are kept aside and put back on the next start.
+        """
+        nodes = {
+            node.general.hostname: node for node in self.experiment.spec.topology.nodes
+        }
+        record = Path(self.app_dir, "redundancy-boot.json")
+        saved = json.loads(record.read_text()) if record.exists() else {}
+        for name, entry in saved.items():
+            node = nodes.get(name)
+            if node and boot_settings(node) == entry["applied"]:
+                set_boot(node, entry["delay"], entry["do_not_boot"])
+
+        changed = {}
+        for item in redundancy.values():
+            if item.role != "Master" or not {item.hostname, item.peer} <= nodes.keys():
+                continue
+            master, backup = nodes[item.hostname], nodes[item.peer]
+            wanted, own = boot_settings(master), boot_settings(backup)
+            if not wanted:
+                if own and "c2" not in own:
+                    logger.warning(
+                        f"ignition redundancy backup '{item.peer}' starts later than "
+                        f"its master ({own}); setup on the master fails unless the "
+                        f"backup is up within {item.timeout} seconds"
+                    )
+                continue
+            original = {
+                "delay": copy.deepcopy(backup.get("delay")),
+                "do_not_boot": backup.general.get("do_not_boot"),
+            }
+            mirror_boot(nodes, item.hostname, item.peer)
+            applied = boot_settings(backup)
+            if applied != own:
+                changed[item.peer] = {**original, "applied": applied}
+                logger.info(
+                    f"ignition redundancy backup '{item.peer}' starts like its "
+                    f"master '{item.hostname}': {applied or 'with the experiment'}"
+                )
+        if changed or saved:
+            record.write_text(json.dumps(changed))
+
+    def _inject_redundancy(self, desired: ManagedGateway, tags: list[str]) -> None:
+        host_dir = Path(self.app_dir, desired.hostname)
+        host_dir.mkdir(parents=True, exist_ok=True)
+        tag_list = host_dir / "ignition-redundancy-tags.txt"
+        tag_list.write_text("".join(f"{tag}\n" for tag in tags))
+        self.add_inject(
+            hostname=desired.hostname,
+            inject={"src": tag_list.as_posix(), "dst": f"/phenix/{tag_list.name}"},
+        )
+        script = host_dir / "ignition-redundancy.ps1"
+        shutil.copyfile(TEMPLATES_DIR / script.name, script)
+        self.add_inject(
+            hostname=desired.hostname,
+            inject={"src": script.as_posix(), "dst": f"/phenix/{script.name}"},
+        )
+        self._inject_script(
+            desired.hostname,
+            host_dir,
+            WINDOWS,
+            "99-ignition-redundancy",
+            desired_b64=b64encode(desired.model_dump_json().encode()).decode(),
+        )
+
+    def _configure_gateway(
+        self, gateway, paired: ManagedGateway | None = None
+    ) -> IgnitionHostConfig | None:
         hostname = gateway.hostname
         cfg = IgnitionHostConfig(**gateway.metadata)
         layout = guest_layout(gateway)
@@ -506,6 +669,7 @@ class Ignition(AppBase):
             and not cfg.gwbk
             and not cfg.api
             and not cfg.historian
+            and not paired
         ):
             logger.warning(
                 f"'{hostname}' has no connected_rtus, api, historian, or gwbk; skipping"
@@ -526,6 +690,7 @@ class Ignition(AppBase):
                 inject={
                     "src": cfg.gwbk,
                     "dst": GUEST_GWBK_DST,
+                    "description": GWBK_INJECT_DESCRIPTION,
                 },
             )
         else:
@@ -547,16 +712,18 @@ class Ignition(AppBase):
                     hostname, host_dir, layout, cfg.perspective, devices
                 )
                 if cfg.perspective.open_client:
+                    web_port = paired.web_port if paired else WEB_PORT
                     url = (
-                        "http://localhost:8088/data/perspective/client/"
+                        f"http://localhost:{web_port}/data/perspective/client/"
                         f"{cfg.perspective.project}"
                     )
                     self._inject_open_client_script(hostname, host_dir, layout, url)
             if cfg.api:
                 self._write_api(hostname, host_dir, layout, cfg.api)
 
-        # stops the gateway, stages any gwbk restore and starts the service again
-        self._inject_script(hostname, host_dir, layout, "98-ignition")
+        # stops the gateway, stages any gwbk restore and starts the service again; a
+        # paired gateway is started by the redundancy script instead
+        self._inject_script(hostname, host_dir, layout, "98-ignition", paired=paired)
 
         return cfg
 
@@ -882,7 +1049,10 @@ class Ignition(AppBase):
             json.dump(resource, f, indent=2)
 
     def _configure_perspective_client(
-        self, client, gateways: dict[str, PerspectiveConfig]
+        self,
+        client,
+        gateways: dict[str, PerspectiveConfig],
+        redundancy: dict[str, ManagedGateway],
     ) -> None:
         hostname = client.hostname
         cfg = PerspectiveClientConfig(**client.metadata)
@@ -918,8 +1088,11 @@ class Ignition(AppBase):
         host_dir = Path(self.app_dir, hostname)
         host_dir.mkdir(parents=True, exist_ok=True)
 
+        paired = redundancy.get(gw_hostname)
+        web_port = paired.web_port if paired else WEB_PORT
         url = (
-            f"http://{ip}:8088/data/perspective/client/{gateways[gw_hostname].project}"
+            f"http://{ip}:{web_port}/data/perspective/client/"
+            f"{gateways[gw_hostname].project}"
         )
         self._inject_open_client_script(hostname, host_dir, layout, url)
 
