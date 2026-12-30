@@ -52,6 +52,24 @@ def test_mm_recv_stream_uses_the_vm_hosts_command(stream_receive, tmp_path):
     assert not received.exists()
 
 
+def test_mm_recv_stream_names_the_vm_where_minimega_can(stream_receive, tmp_path):
+    mm, response, wait = stream_receive
+    mm.has_cc_with_filter.return_value = True
+    named = mm.cc_with_filter.return_value
+    named.cc_recv.return_value = mm.cc_recv.return_value
+    wait.side_effect = lambda *_a, **_kw: write_received(response / "file", b"new")
+    dst = tmp_path / "result"
+
+    utils.mm_recv(mm, "vm", "/file", dst, method="stream")
+
+    mm.cc_with_filter.assert_called_once_with("uuid=abc-1234")
+    named.cc_recv.assert_called_once_with('"/file"')
+    mm.cc_recv.assert_not_called()
+    mm.cc_filter.assert_not_called()
+    mm.clear_cc_filter.assert_not_called()
+    assert dst.read_bytes() == b"new"
+
+
 def test_mm_recv_stream_removes_the_response_directory(stream_receive, tmp_path):
     mm, response, wait = stream_receive
     data = iter([b"first", b"second"])
