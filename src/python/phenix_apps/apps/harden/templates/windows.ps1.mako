@@ -91,7 +91,7 @@ try {
     # and of its own copy. Start it last: it can depend on another such service.
     $failed = @()
     foreach ($name in $autoStart) {
-        try { Start-Service -Name ([WildcardPattern]::Escape($name)) } catch { $failed += "$_" }
+        try { Start-Service -Name ([Management.Automation.WildcardPattern]::Escape($name)) } catch { $failed += "$_" }
     }
     if ($failed) { throw $failed -join '; ' }
 
